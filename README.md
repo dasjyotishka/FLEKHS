@@ -23,9 +23,7 @@
 AI agents are only as reliable as the **harness** around them. An agent that works on a database
 needs to know *which entities exist and how they connect* before it can query them correctly.
 
-Clinical studies make that hard. While a study runs, new assays, panels and timepoints keep being
-added, so the data usually lives in a flexible document database where **no relationship is
-declared anywhere**.
+Modern clinical studies make that hard. While a study is running, new modalities, assays, panels and timepoints may be added, so a fixed relational schema often becomes a bottleneck for on-the-fly analysis. Integrating Agentic AI systems *while* the study becomes difficult often due to the rapidly evolving nature of the data and security concerns. 
 
 **FLEKH builds the knowledge side of an agent harness directly inside your MongoDB database.**
 
@@ -41,7 +39,7 @@ declared anywhere**.
 
 ## How it works
 
-FLEKH recovers the conceptual model of a database in **four reviewed steps**. A step unlocks only
+FLEKH recovers the conceptual model of a database in **four reviewed steps**, creating a knowledge harness for your Agentic systems. A step unlocks only
 when the previous one is validated.
 
 | Step | What FLEKH proposes | What you can do |
