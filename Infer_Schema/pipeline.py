@@ -16,8 +16,8 @@ Steps 3 and 4 use the same rules (relations.py) on what the user validated in st
 """
 from datetime import datetime, timezone
 
-from profiler import profile_tree, public
-from relations import find_relationships, rules
+from .profiler import profile_tree, public
+from .relations import find_relationships, rules
 
 
 def _now():

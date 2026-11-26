@@ -11,18 +11,22 @@ __pycache__/
 venv/
 env/
 
+
 # Packaging / build
 build/
 dist/
 *.egg-info/
 
-# Secrets and local config (API keys, MONGO_URI, etc.)
+# Secrets and local config
 .env
 .env.*
 !.env.example
 
 # Jupyter
 .ipynb_checkpoints/
+
+#Others
+ICDE_2027/
 
 # Logs
 *.log

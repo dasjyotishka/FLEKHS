@@ -37,14 +37,9 @@ const COLORS = {
   sub: { agent: "#8e44ad", human: "#c9a0dc" },
 };
 const WEIGHT = { strong: 1, weak: 0.5 };
-const RULE_TEXT = {
-  similar_field_names: "similar property names",
-  field_named_after_target: "property named after the target",
-  holder_named_after_target: "sub-entity named after the target",
-  values_name_target: "values name the target",
-  values_only: "values included, names differ",
-  manual: "added by you",
-};
+// edited by you: added by you, or its strength changed from what the agent inferred
+const isEdited = (e) => e.kind !== "containment" && (e.origin === "human" || e.human_override
+  || (e.agent_strength && e.agent_strength !== e.strength));
 const SUB_KIND_TEXT = { object: "nested key-value pairs", array: "list of key-value objects", map: "map: its keys are data" };
 const SUB_KIND_BADGE = { object: "object", array: "list", map: "map" };
 
@@ -88,8 +83,8 @@ function useEdgeSet(savedEdges, step) {
     setEdges((es) => (es.some((e) => e.id === id)
       ? es.map((e) => (e.id === id ? { ...e, active: true, strength } : e))
       : [...es, { id, kind: "associative", step, source, source_field: sourceField, target,
-                  target_field: targetField, active: true, strength, origin: "human", rule: "manual",
-                  agent_strength: null, overlap: null, target_key_ratio: null, reason: "Added by you." }]));
+                  target_field: targetField, active: true, strength, origin: "human",
+                  agent_strength: null, overlap: null, target_key_ratio: null, name_similarity: null }]));
   };
   return { edges, pendingIds, setLevel, add };
 }
@@ -108,7 +103,7 @@ function keptEntities(entities) {
 const containmentEdges = (kept) => [...kept.values()].filter((e) => e.parent).map((e) => ({
   id: `${e.parent}=>${e.name}`, kind: "containment", step: 2, source: e.parent, target: e.name,
   source_field: lastPart(e.name), target_field: "", strength: "strong", active: true, readonly: true,
-  origin: "structure", reason: `${disp(e.parent)} physically holds ${disp(e.name)} (${SUB_KIND_TEXT[e.kind]}).`,
+  origin: "structure",
 }));
 // number of entities / properties whose "kept" flag differs between two step 2 lists
 function structureChanges(saved, working) {
@@ -127,7 +122,8 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 // ---------------------------------------------------------------------------
 
 function App() {
-  const [dbs, setDbs] = useState([]);
+  const [dbs, setDbs] = useState(null);                // null while loading
+  const [dbError, setDbError] = useState(null);
   const [db, setDb] = useState("");
   const [collections, setCollections] = useState([]);  // every collection in the database
   const [entities, setEntities] = useState([]);        // step 1 working list
@@ -138,6 +134,32 @@ function App() {
   const [job, setJob] = useState(null);                // {id, step, status, log, error}
   const [editor, setEditor] = useState(null);          // {step, source, target}
   const [expanded, setExpanded] = useState(false);
+  // width of the graph column in px, set by dragging the splitter (null = default proportions); remembered
+  const [graphWidth, setGraphWidthState] = useState(() => Number(localStorage.getItem("flekh.graphWidth")) || null);
+  const setGraphWidth = (w) => {
+    setGraphWidthState(w);
+    if (w) localStorage.setItem("flekh.graphWidth", String(w)); else localStorage.removeItem("flekh.graphWidth");
+  };
+  const splitRef = useRef(null);
+  const startResize = (ev) => {
+    const box = splitRef.current?.getBoundingClientRect();
+    if (!box) return;
+    ev.preventDefault();
+    document.body.classList.add("resizing");
+    const move = (e) => {    // keep at least 360px for each side
+      const w = Math.round(box.right - e.clientX - 6);
+      setGraphWidthState(Math.max(320, Math.min(w, box.width - 360 - 12)));
+    };
+    const up = (e) => {
+      move(e);
+      document.body.classList.remove("resizing");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setGraphWidth(Math.max(320, Math.min(Math.round(box.right - e.clientX - 6), box.width - 372)));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   // "steps" (steps 1-4) | "model" (the validated conceptual model, full window); #model in the URL
   const [page, setPageState] = useState(location.hash === "#model" ? "model" : "steps");
   const setPage = (p) => {
@@ -151,12 +173,13 @@ function App() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  Object.assign(THRESHOLDS, state?.step3?.rules, state?.step4?.rules);   // what the agent actually used
   const step3 = useEdgeSet(state?.step3?.edges, 3);
   const step4 = useEdgeSet(state?.step4?.edges, 4);
   useEffect(() => setStructure(clone(state?.step2?.entities || [])), [state?.step2]);
 
   useEffect(() => {
-    api("/api/databases").then(setDbs);
+    api("/api/databases").then(setDbs).catch((e) => { setDbs([]); setDbError(e.message); });
     const preset = new URLSearchParams(location.search).get("db");   // e.g. /?db=CMIPD
     if (preset) selectDb(preset, true);
   }, []);
@@ -228,6 +251,11 @@ function App() {
   const allNodes = useMemo(() => [...kept.values()], [kept]);
   const baseNodes = useMemo(() => allNodes.filter((n) => n.kind === "base"), [allNodes]);
   const containment = useMemo(() => containmentEdges(kept), [kept]);
+  // step 2 matrix: only the entities and sub-entities that take part in a containment
+  const containmentNodes = useMemo(() => {
+    const inUse = new Set(containment.flatMap((e) => [e.source, e.target]));
+    return allNodes.filter((n) => inUse.has(n.name));
+  }, [containment, allNodes]);
   const step3ReadOnly = useMemo(() => step3.edges.map((e) => ({ ...e, readonly: true })), [step3.edges]);
   const step4Shown = useMemo(() => [...containment, ...step3ReadOnly, ...step4.edges], [containment, step3ReadOnly, step4.edges]);
 
@@ -243,6 +271,15 @@ function App() {
     return { nodes: allNodes, edges: edges.filter((e) => kept.has(e.source) && kept.has(e.target)) };
   }, [graphStep, hasStep2, entities, allNodes, kept, containment, step3.edges, step4.edges]);
 
+  // what the final Pseudo-Graph holds (shown once all four steps are validated)
+  const finalStats = useMemo(() => {
+    const rels = [...containment, ...step3.edges, ...step4.edges]
+      .filter((e) => e.active && kept.has(e.source) && kept.has(e.target));
+    return { entities: allNodes.length, bases: baseNodes.length, subs: allNodes.length - baseNodes.length,
+             containment: rels.filter((e) => e.kind === "containment").length,
+             associative: rels.filter((e) => e.kind !== "containment").length, rels: rels.length };
+  }, [containment, step3.edges, step4.edges, kept, allNodes, baseNodes]);
+
   useEffect(() => {
     if (!expanded) return;
     const onKey = (e) => { if (e.key === "Escape") setExpanded(false); };
@@ -255,31 +292,28 @@ function App() {
   const editorEdges = editor?.step === 3 ? step3.edges : step4Shown;
   const editorSet = editor?.step === 3 ? step3 : step4;
 
+  const goHome = () => {
+    selectDb("");
+    if (location.search) history.replaceState(null, "", location.pathname);
+  };
+
   return html`
-    <header>
-      <${Brand} />
+    ${db && html`<header>
+      <${Brand} onHome=${goHome} />
       <div style=${{ flex: 1 }}></div>
-      ${db && html`<div className="row"><span className="muted">Database</span>
-        <select value=${db} onChange=${(e) => selectDb(e.target.value)}>
-          ${dbs.map((d) => html`<option key=${d} value=${d}>${d}</option>`)}
-        </select></div>`}
-    </header>
+      <div className="row header-db"><span>Database</span>
+        <select className="db-select" value=${db} onChange=${(e) => selectDb(e.target.value)}>
+          ${(dbs || [db]).map((d) => html`<option key=${d} value=${d}>${d}</option>`)}
+        </select></div>
+    </header>`}
 
     ${!db ? html`
-      <div className="card center-card">
-        <h2>Select your database</h2>
-        <p className="muted">Each collection becomes a base entity. The agent then finds what each entity contains and how the entities relate.</p>
-        <select onChange=${(e) => selectDb(e.target.value)} defaultValue="">
-          <option value="" disabled>Choose a database…</option>
-          ${dbs.map((d) => html`<option key=${d} value=${d}>${d}</option>`)}
-        </select>
-      </div>` : page === "model" && allDone ? html`
+      <${Landing} dbs=${dbs} error=${dbError} onSelect=${selectDb} />` : page === "model" && allDone ? html`
       <${ExpandedGraph} db=${db} nodes=${shownGraph.nodes} edges=${shownGraph.edges}
-        title=${"Conceptual Model"} stage=${"Validated in steps 1 to 4"}
+        title=${"Final Pseudo-Graph"} stage=${`Validated in steps 1 to 4 · ${finalStats.entities} entities · ${finalStats.rels} relationships`}
         onMinimize=${() => setPage("steps")} minimizeLabel=${"Back to the steps"} />` : html`
       <div className="layout">
-        <div className="page-head">
-          <h2 className="page-title">Conceptual Model Discovery</h2>
+        <div className="page-head steps-head">
           <nav className="stepper">
             ${STEPS.map((s, i) => html`
               ${i > 0 && html`<span key=${`c${s.n}`} className=${`stepper-line ${unlocked[s.n] ? "on" : ""}`}></span>`}
@@ -292,7 +326,8 @@ function App() {
           </nav>
         </div>
 
-        <div className="with-graph">
+        <div className="with-graph" ref=${splitRef}
+             style=${graphWidth ? { gridTemplateColumns: `minmax(0, 1fr) 12px ${graphWidth}px` } : null}>
           <div className="steps-col">
             <div key=${slide} className=${`slide ${slideDir > 0 ? "from-right" : "from-left"}`}>
               ${slide === 1 && html`
@@ -310,8 +345,10 @@ function App() {
                   ${state?.step2 && structure.length > 0 && html`
                     <${StructureRulesCard} />
                     <${StructureTree} entities=${structure} setEntities=${setStructure} />
-                    <${RelationshipsView} title="Containment adjacency matrix" nodes=${allNodes} edges=${containment}
-                      listEdges=${containment} />
+                    ${containmentNodes.length ? html`
+                      <${RelationshipsView} title="Containment adjacency matrix" nodes=${containmentNodes} edges=${containment}
+                        listEdges=${containment} />` : html`
+                      <div className="card small muted">No containment: none of the kept entities has a sub-entity.</div>`}
                     <${ReviewBar} pending=${pending[2]} validated=${validatedIn(state, 2)} running=${running}
                       onSave=${saveStep2} onRerun=${() => rerun(2, pending[2])} />`}
                 </${Step}>`}
@@ -348,18 +385,25 @@ function App() {
                       onSave=${saveStep4} onRerun=${() => rerun(4, pending[4])} />`}
                 </${Step}>`}
 
+              ${slide === 4 && allDone && html`
+                <${FinishCard} db=${db} stats=${finalStats} onShow=${() => setPage("model")} />`}
+
               <div className="slide-nav">
                 ${slide > 1 && html`
                   <button className="nav-back" onClick=${() => goTo(slide - 1)}>Previous</button>`}
                 <div style=${{ flex: 1 }}></div>
                 ${!done[slide] && html`<span className="small muted">Validate step ${slide} to continue.</span>`}
                 ${slide < 4 ? html`
-                  <button className="primary agent-btn" disabled=${!done[slide]} onClick=${() => goTo(slide + 1)}>Next</button>` : html`
-                  <button className="primary agent-btn" disabled=${!allDone} onClick=${() => setPage("model")}
-                    title="Show the validated conceptual model full-window">Show conceptual model</button>`}
+                  <button className="primary agent-btn" disabled=${!done[slide]} onClick=${() => goTo(slide + 1)}>Next</button>` : !allDone && html`
+                  <button className="primary agent-btn" disabled=${true}
+                    title="Validate step 4 to see the final Pseudo-Graph">Show final Pseudo-Graph</button>`}
               </div>
             </div>
           </div>
+
+          <div className="splitter" onPointerDown=${startResize} onDoubleClick=${() => setGraphWidth(null)}
+               title="Drag to resize the two sections · double-click to reset" role="separator"
+               aria-orientation="vertical"></div>
 
           <aside className="graph-col">
             ${shownGraph.nodes.length ? html`
@@ -372,7 +416,7 @@ function App() {
       </div>`}
 
     ${expanded && db && html`<${ExpandedGraph} db=${db} nodes=${shownGraph.nodes} edges=${shownGraph.edges}
-        stage=${`Conceptual Model Discovery · step ${slide}`}
+        stage=${`Step ${slide} of 4 · ${STEPS[slide - 1].label}`}
         onMinimize=${() => setExpanded(false)} />`}
 
     ${editor && html`<${PairEditor} ...${editor} edges=${editorEdges} pendingIds=${editorSet.pendingIds}
@@ -398,6 +442,25 @@ function Step({ n, title, subtitle, done, children }) {
       </div>
       <div className="step-body">${children}</div>
     </section>`;
+}
+
+// After step 4 is validated: what was built, and the way to the final Pseudo-Graph.
+function FinishCard({ db, stats, onShow }) {
+  const items = [
+    [stats.bases, "base entities"], [stats.subs, "sub-entities"],
+    [stats.containment, "containment links"], [stats.associative, "associative links"],
+  ];
+  return html`
+    <div className="finish-card">
+      <div className="finish-text">
+        <div className="finish-kicker">All four steps validated</div>
+        <h2>The knowledge harness for <span>${db}</span> is ready</h2>
+        <div className="finish-stats">
+          ${items.map(([n, label]) => html`<div key=${label}><b>${n.toLocaleString()}</b><span>${label}</span></div>`)}
+        </div>
+      </div>
+      <button className="finish-btn" onClick=${onShow}>Show final Pseudo-Graph →</button>
+    </div>`;
 }
 
 function EntitiesCard({ entities, collections, valid, onChange, onValidate, onReset }) {
@@ -472,120 +535,75 @@ function ReviewBar({ pending, validated, running, onSave, onRerun }) {
 function StructureRulesCard() {
   return html`
     <details className="card rules">
-      <summary>How sub-entities, properties and containment relationships are found</summary>
+      <summary>How this step works</summary>
       <div className="rules-grid">
         <div>
           <h3>Sub-entity or property?</h3>
-          <p>The agent samples documents of every base entity and looks at each field's value:</p>
-          <ul>
-            <li><b>Key-value pairs</b> (a nested object, or a list of objects): a <b>sub-entity</b>, named after its path,
-              for example <code>MIMICPATIENT.IDENTIFIER</code>.</li>
-            <li><b>Anything else</b> (text, number, date, true / false, a list of plain values): a <b>property</b>.</li>
-          </ul>
-          <p>Every sub-entity is examined the same way, so sub-entities can hold their own sub-entities, at any depth:
-            <code>MIMICPATIENT.IDENTIFIER.TYPE.CODING</code>.</p>
+          <p>FLEKH reads a sample of each collection. A field that holds key-value pairs (an object, or a list of
+            objects) becomes a <b>sub-entity</b>, like <code>PATIENT.IDENTIFIER</code>. Everything else (text, numbers,
+            dates, plain lists) is a <b>property</b>. Sub-entities can have their own sub-entities.</p>
         </div>
         <div>
-          <h3><span className="line-swatch orange"></span> Containment relationship · always strong (1)</h3>
-          <p>An entity physically holds each of its sub-entities, so containment is certain: always strong, weight
-            <b>1</b>, drawn in <b>orange</b>. It runs from the entity to its sub-entity.</p>
-          <p>A <b>list</b> sub-entity has one record per list element. A <b>map</b> is an object whose keys are data
-            (for example gene names: more than 50 different keys); it is kept whole and not split further.</p>
+          <h3><span className="line-swatch orange"></span> Containment</h3>
+          <p>An entity always holds its sub-entities, so this link is certain: always strong (1), drawn in orange.
+            An object with more than 50 different keys is a <b>map</b> (its keys are data, like gene names) and is kept whole.</p>
         </div>
         <div>
-          <h3>Editing</h3>
-          <ul>
-            <li>Untick a sub-entity to drop it, with everything inside it, and its containment relationship.</li>
-            <li>Click a property to drop it (struck through) or bring it back. Dropped properties are not compared in steps 3 and 4.</li>
-            <li>Use the search box and the expand buttons to find your way in a deep tree.</li>
-          </ul>
+          <h3>Your edits</h3>
+          <p>Untick a sub-entity to drop it, with everything inside it. Click a property to drop it or bring it back.
+            Dropped properties are left out of steps 3 and 4.</p>
         </div>
         <div>
-          <h3>Validating</h3>
-          <ul>
-            <li><b>Validate</b> stores what you kept and adds the sub-entities, properties and containment relationships
-              to the pseudo-graph. If you changed what is kept, steps 3 and 4 must be inferred again.</li>
-            <li><b>Ignore changes and re-infer</b> discards your edits and samples the data again.</li>
-          </ul>
+          <h3>Validate</h3>
+          <p>Saves what you kept. If you change it later, steps 3 and 4 have to be run again.</p>
         </div>
       </div>
     </details>`;
 }
 
 function AssociativeRulesCard({ step, rules }) {
-  const r = { name_sim: 0.75, min_overlap: 0.8, min_key_ratio: 0.3, min_distinct: 5, sample_size: 2000,
-              large_entity: 200000, weak_weight: 0.5, model: "sentence-transformers/all-MiniLM-L6-v2", ...rules };
+  const r = { name_sim: 0.75, min_overlap: 0.8, min_key_ratio: 0.3, min_distinct: 5, weak_weight: 0.5, ...rules };
   const colour = step === 3 ? "blue" : "violet";
   return html`
     <details className="card rules">
-      <summary>How associative relationships (strong and weak) are decided</summary>
+      <summary>How relationships are found</summary>
       <div className="rules-intro">
-        <p>An <b>associative relationship</b> <code>A.f → B.g</code> means "property f of entity A points at a record of
-          entity B through property g", like a foreign key. ${step === 3
-            ? html`This step compares <b>base entities</b> with each other.`
-            : html`This step compares every pair that involves a <b>sub-entity</b>: two sub-entities of the same base entity,
-              a sub-entity and another base entity, and sub-entities of two different base entities. An entity is not
-              compared with what it contains, since containment already joins them.`}
-          Only the properties you kept in step 2 are compared.</p>
-        <p><b>A relationship is kept only if every check passes, in this order:</b></p>
-        <ol>
-          <li><b>B is not a fact table</b>: B has at most ${r.large_entity.toLocaleString()} records.</li>
-          <li><b>A.f holds identifiers</b>: text or whole numbers. Decimals (measurements) and true/false (flags) are skipped.</li>
-          <li><b>B.g is a key on its own</b>: distinct values ÷ records of B is at least <b>${pct(r.min_key_ratio)}</b>.
-            Values shared by many records fail this check, e.g. <code>country = "FRA"</code>, <code>timepoint = "SCR"</code>,
-            <code>cohort_name = "NEO"</code>, or <code>patient_id = "001"</code> when it restarts in every center.
-            Only single properties are tested, not combinations (center + patient). A combined ID such as
-            <code>patient_unique_id</code> already does that job.</li>
-          <li><b>Names match</b> (meaning score ≥ <b>${r.name_sim}</b>) and/or <b>values are included</b>
-            (≥ <b>${pct(r.min_overlap)}</b> of A.f's values found in B.g): both → <b>strong</b>, one → <b>weak</b>, neither → no link.</li>
-          <li><b>Duplicates are removed</b>: one link per pair of properties, and no extra links that repeat a strong one.</li>
-        </ol>
-        <p>The details of each check are below.</p>
+        <p>A relationship <code>A.f → B.g</code> means the values in property <i>f</i> of A point to records of B
+          through property <i>g</i>, like a foreign key. ${step === 3
+            ? "This step compares the base entities with each other. "
+            : "This step compares every pair that involves a sub-entity, to look for associations (containments are automatically detected so they are excluded) "}
+          FLEKH makes three checks:</p>
+      </div>
+      <div className="rules-grid rules-checks">
+        <div>
+          <h3>1 · Uniqueness</h3>
+          <p><i>g</i> must identify the records of B: at least ${pct(r.min_key_ratio)} of its values are different.</p>
+        </div>
+        <div>
+          <h3>2 · Similarity</h3>
+          <p>The property names are semantically similar (score ≥ ${r.name_sim}). Example: <code>subject_id</code> ~ <code>ID_Subject</code></p>
+        </div>
+        <div>
+          <h3>3 · Inclusion</h3>
+          <p>At least ${pct(r.min_overlap)} of the values of <i>f</i> are found in <i>g</i>.</p>
+        </div>
       </div>
       <div className="rules-grid">
         <div>
-          <h3>Signal 1 · the names match (semantic)</h3>
-          <p>A small open-source model (<code>${r.model}</code>) scores how close two names are in meaning. The names match
-            when the best of these scores is at least <b>${r.name_sim}</b>:</p>
+          <h3>The result</h3>
+          <p>Check 1 must pass. Then:</p>
           <ul>
-            <li>the two property names: <code>subject_id</code> ~ <code>subject_id</code>, <code>patient_unique_id</code> ~ <code>Patient_ID</code></li>
-            <li>when g is an identifier (name ending in id, key, code, name or identifier), B's name compared with
-              the property name (<code>specimen</code> ~ SPECIMEN), with the sub-entity holding the property
-              (<code>managingOrganization.reference</code> ~ ORGANIZATION), or with the type written in the values
-              (<code>"Patient/12"</code> ~ PATIENT)</li>
+            <li><span className=${`line-swatch ${colour}`}></span> <b>Strong (1)</b>: Check 2 and Check 3 pass.</li>
+            <li><span className=${`line-swatch dotted ${colour}`}></span> <b>Weak (${r.weak_weight})</b>: only one of the last two checks passes.</li>
+            <li>Non associated: No checks pass.</li>
           </ul>
-          <p>Words that start every collection name (such as "Mimic") are ignored.</p>
+          <p className="muted">Note: Only properties that contain text or whole numbers are compared for guessing associations. Inclusion alone needs text values with at least ${r.min_distinct} different ones, since small numbers match by chance.</p>
         </div>
         <div>
-          <h3>Signal 2 · the values are included</h3>
-          <p><b>Overlap</b>: the share of A.f's sampled values (up to ${r.sample_size.toLocaleString()} documents) found among all
-            values of B.g. A value also counts when its last part is found: <code>"Patient/12"</code> is included when B.g holds <code>12</code>.</p>
-          <p>Only identifiers can point at a record: A.f must hold text or whole numbers (decimals are measurements),
-            and B.g must be a <b>key</b>: distinct values ÷ records of B at least <b>${pct(r.min_key_ratio)}</b>. Entities with more than
-            ${r.large_entity.toLocaleString()} records are fact tables and are never pointed at.</p>
-        </div>
-        <div>
-          <h3><span className=${`line-swatch ${colour}`}></span> Strong · weight 1</h3>
-          <p>Both signals hold: the names match <b>and</b> at least <b>${pct(r.min_overlap)}</b> of the values are included.</p>
-          <h3 style=${{ marginTop: 12 }}><span className=${`line-swatch dotted ${colour}`}></span> Weak · weight ${r.weak_weight}</h3>
-          <p>Only one signal holds:</p>
-          <ul>
-            <li>the names match, but fewer than ${pct(r.min_overlap)} of the values are included, or</li>
-            <li>at least ${pct(r.min_overlap)} of the values are included, but the names do not match (text values only,
-              at least ${r.min_distinct} different ones, since small numbers coincide by chance).</li>
-          </ul>
-        </div>
-        <div>
-          <h3>Kept readable, and editable</h3>
-          <ul>
-            <li>One relationship per pair of properties: when both directions pass, the stronger one stays.</li>
-            <li>A property with a strong relationship into B gets no weak ones into B as well, and two properties that
-              both point at the same key are not linked to each other (they already join through that key).</li>
-            <li>Click a matrix cell, or use the list view, to switch a relationship between <b>Strong</b>, <b>Weak</b>
-              and <b>Off</b>, or to add your own. Evidence for the ones you add is measured when you validate.</li>
-            ${step === 4 && html`<li>The matrix shows all three kinds: containment (orange), step 3 (blue) and step 4 (violet). Containment and
-              step 3 are shown for context and can't be edited here. Use the <b>Show</b> buttons above the matrix to hide or show each kind.</li>`}
-          </ul>
+          <h3>Your edits</h3>
+          <p>Click a cell in the matrix, or use the list, to set an association to Strong, Weak or Off, or to add your own.
+            ${step === 4 ? " Containment (orange) and step 3 (blue) are shown for context and can't be changed here." : ""}</p>
+          <p className="muted">A pair of properties only gets the strongest association, when multiple are selected by the user.</p>
         </div>
       </div>
     </details>`;
@@ -659,7 +677,7 @@ function StructureTree({ entities, setEntities }) {
   return html`
     <div className="card">
       <div className="card-head">
-        <h2>Sub-entities and properties</h2>
+        <h2>${nSub ? "All entities, sub-entities and properties" : "All entities and properties"}</h2>
         <span className="muted small">${kept.size} of ${entities.length} entities kept · ${nSub} sub-entities found</span>
       </div>
       <div className="toolbar">
@@ -844,15 +862,14 @@ function RelationshipList({ edges, query, base, editableStep, pendingIds, onSetL
     ${shown.length === 0 ? html`<p className="small muted">No relationship to show.</p>` : html`
       <div className="list-wrap">
         <table className="rel-list">
-          <thead><tr><th>From</th><th>To</th><th>Evidence</th><th>Strength</th></tr></thead>
+          <thead><tr><th>From</th><th>To</th><th>Checks: Uniqueness · Similarity · Inclusion</th><th>Strength</th></tr></thead>
           <tbody>
             ${shown.slice(0, limit).map((e) => html`
-              <tr key=${e.id} className=${`${e.active ? "" : "inactive"} ${pendingIds.has(e.id) ? "pending" : ""}`} title=${e.reason || ""}>
+              <tr key=${e.id} className=${`${e.active ? "" : "inactive"} ${pendingIds.has(e.id) ? "pending" : ""}`}>
                 <td><b>${disp(e.source)}</b>${e.kind !== "containment" && html`<br /><code>${e.source_field}</code>`}</td>
                 <td><b>${disp(e.target)}</b>${e.kind !== "containment" && html`<br /><code>${e.target_field}</code>`}</td>
                 <td className="small">${e.kind === "containment" ? "physically nested" : html`
-                  ${RULE_TEXT[e.rule] || "name match"} · overlap <b>${pct(e.overlap)}</b> · key <b>${pct(e.target_key_ratio)}</b>
-                  ${e.name_similarity != null && html` · names <b>${e.name_similarity.toFixed(2)}</b>`}`}
+                  <${Evidence} e=${e} compact=${true} />`}
                   <div className="muted">${edgeStatus(e)}${pendingIds.has(e.id) ? " (unsaved)" : ""}</div></td>
                 <td>${editable(e) ? html`<${LevelSwitch} e=${e} onSetLevel=${onSetLevel} />`
                   : html`<span className=${`badge ${e.active ? e.strength : "off"} b-${relKind(e)}`}>${e.active ? e.strength : "off"}</span>`}</td>
@@ -875,6 +892,35 @@ function LevelSwitch({ e, onSetLevel }) {
 
 function Legend({ kinds, matrix, editable }) {
   const has = (k) => kinds.includes(k);
+  if (!matrix) {   // graph: one row each for entities, relation colour, relation weight
+    return html`
+      <div className="legend legend-rows">
+        <div className="legend-row">
+          <span className="legend-title">Entities</span>
+          <div className="legend-items">
+          <span><span className="swatch sw-base-node"></span>base entity</span>
+          <span><span className="swatch sw-sub-node"></span>sub-entity</span>
+          </div>
+        </div>
+        <div className="legend-row">
+          <span className="legend-title">Relations (colour)</span>
+          <div className="legend-items">
+          <span><span className="line-swatch orange"></span>containment</span>
+          <span><span className="line-swatch"></span>associative, base entities</span>
+          <span><span className="line-swatch violet"></span>associative, sub-entities</span>
+          </div>
+        </div>
+        <div className="legend-row">
+          <span className="legend-title">Relations (weight)</span>
+          <div className="legend-items">
+          <span><span className="ls ls-bold"></span>strong</span>
+          <span><span className="ls"></span>weak</span>
+          <span><span className="ls ls-bold ls-dotted"></span>strong, edited by you</span>
+          <span><span className="ls ls-dotted"></span>weak, edited by you</span>
+          </div>
+        </div>
+      </div>`;
+  }
   return html`
     <div className="legend">
       ${has("containment") && html`<span><span className=${matrix ? "swatch sw-containment" : "line-swatch orange"}></span>containment (always 1)</span>`}
@@ -890,13 +936,27 @@ function Legend({ kinds, matrix, editable }) {
     </div>`;
 }
 
-function Evidence({ e }) {
+// The three checks of an associative relationship, in order, with the thresholds the agent used
+// (kept in sync with the stored rules by App).
+const THRESHOLDS = { min_key_ratio: 0.3, name_sim: 0.75, min_overlap: 0.8 };
+const checkScores = (e) => [
+  { name: "Uniqueness", value: e.target_key_ratio, text: pct(e.target_key_ratio), min: THRESHOLDS.min_key_ratio },
+  { name: "Similarity", value: e.name_similarity, text: e.name_similarity == null ? "–" : e.name_similarity.toFixed(2),
+    min: THRESHOLDS.name_sim },
+  { name: "Inclusion", value: e.overlap, text: pct(e.overlap), min: THRESHOLDS.min_overlap },
+];
+
+function Evidence({ e, compact }) {
   if (e.kind === "containment") return null;
   return html`
-    <div className="matrix-tip-stats">
-      <span>Overlap <b>${pct(e.overlap)}</b></span>
-      <span>Target uniqueness <b>${pct(e.target_key_ratio)}</b></span>
-      ${e.name_similarity != null && html`<span>Name score <b>${e.name_similarity.toFixed(2)}</b></span>`}
+    <div className=${compact ? "checks checks-compact" : "checks"}>
+      ${checkScores(e).map((c) => {
+        const known = c.value != null;
+        const ok = known && c.value >= c.min;
+        return html`<span key=${c.name} className=${`check ${known ? (ok ? "pass" : "fail") : ""}`}
+          title=${known ? `${c.name}: ${c.text} (needs ${c.name === "Similarity" ? c.min : pct(c.min)})` : `${c.name}: measured when you validate`}>
+          ${known && html`<i>${ok ? "✓" : "✗"}</i>`}${c.name} <b>${c.text}</b></span>`;
+      })}
     </div>`;
 }
 
@@ -906,7 +966,7 @@ function RelationshipHead({ e, pendingIds }) {
     <div>
       <span className=${`badge ${e.active ? e.strength : "off"} b-${kind}`}>${KIND_LABEL[kind]}${kind === "containment" ? "" : ` · ${e.active ? e.strength : "off"}`}</span>
       <code>${fieldLabel(e)}</code>
-      <span className="muted"> · ${kind === "containment" ? "physically nested" : RULE_TEXT[e.rule] || "name match"} · ${edgeStatus(e)}${pendingIds.has(e.id) ? " (unsaved)" : ""}</span>
+      <span className="muted"> · ${kind === "containment" ? "physically nested · " : ""}${edgeStatus(e)}${pendingIds.has(e.id) ? " (unsaved)" : ""}</span>
     </div>`;
 }
 
@@ -923,7 +983,6 @@ function MatrixTip({ src, tgt, x, y, rels, pendingIds, clickable }) {
           <div key=${e.id} className=${`matrix-tip-link ${e.active ? "" : "inactive"}`}>
             <${RelationshipHead} e=${e} pendingIds=${pendingIds} />
             <${Evidence} e=${e} />
-            ${e.reason && html`<div className="muted">${e.reason}</div>`}
           </div>`)}
     </div>`;
 }
@@ -952,7 +1011,6 @@ function PairEditor({ step, source, target, edges, pendingIds, fieldsOf, onSetLe
               <div className="rel-main">
                 <${RelationshipHead} e=${e} pendingIds=${pendingIds} />
                 <${Evidence} e=${e} />
-                ${e.reason && html`<div className="small muted">${e.reason}</div>`}
               </div>
               ${!e.readonly && e.step === step ? html`<${LevelSwitch} e=${e} onSetLevel=${onSetLevel} />` : html`
                 <span className="small muted locked-note">${e.kind === "containment" ? "set in step 2" : `validated in step ${e.step}`}</span>`}
@@ -983,19 +1041,24 @@ function PairEditor({ step, source, target, edges, pendingIds, fieldsOf, onSetLe
 function GraphCard({ title, nodes, edges, onExpand, onMinimize, minimizeLabel = "Minimize", full }) {
   const ref = useRef(null);
   const net = useRef(null);
+  const dataRef = useRef(null);
+  const [focus, setFocus] = useState(null);       // the clicked entity, or null
+  const fs = (size) => (full ? Math.round(size * 1.15) : size);
 
   useEffect(() => {
     const visNodes = nodes.map((n) => {
       const sub = n.depth > 0;
       return {
         id: n.name,
-        label: `${disp(sub ? lastPart(n.name) : n.name)}\n${n.count == null ? (sub ? "sub-entity" : "new entity")
+        label: `<b>${disp(sub ? lastPart(n.name) : n.name)}</b>\n${n.count == null ? (sub ? "sub-entity" : "new entity")
           : `${n.count.toLocaleString()} ${sub ? "records" : "docs"}`}`,
-        title: disp(n.name), shape: "box", margin: 8,
+        title: disp(n.name), shape: "box", margin: 9, borderWidth: 1.5,
+        shadow: { enabled: true, color: "rgba(16, 24, 40, .12)", size: 8, x: 0, y: 2 },
         color: sub ? { background: "#fde3d3", border: "#eb6834" }
-          : { background: (n.count || 0) > 200000 ? "#eaf2fc" : "#ffffff", border: "#2a78d6" },
-        shapeProperties: { borderDashes: n.kind === "map" ? [4, 3] : false },
-        font: { color: "#0b0b0b", size: sub ? 12 : 14 },
+          : { background: "#ffffff", border: "#2a78d6" },
+        shapeProperties: { borderDashes: n.kind === "map" ? [4, 3] : false, borderRadius: 8 },
+        font: { color: "#0b1630", size: fs(sub ? 12 : 14), face: "Plus Jakarta Sans, system-ui, sans-serif",
+                multi: true, bold: { size: fs(sub ? 12 : 14) } },
       };
     });
     // several relationships between the same two entities fan out as curves
@@ -1005,38 +1068,106 @@ function GraphCard({ title, nodes, edges, onExpand, onMinimize, minimizeLabel = 
       const k = [e.source, e.target].sort().join("|");
       groups.set(k, [...(groups.get(k) || []), e]);
     }
+    // Line style: strong = bold line, weak = thin line; edited by you = dotted.
     const links = active.map((e) => {
       const group = groups.get([e.source, e.target].sort().join("|"));
       const i = group.indexOf(e);
       const kind = relKind(e);
       const cw = (i % 2 === 0) !== (e.source > e.target);
+      const strong = e.strength === "strong";
+      const dashes = isEdited(e) ? (strong ? [3, 5] : [2, 4]) : false;
+      const width = strong ? 4 : 1.5;
+      const smooth = group.length === 1 ? { type: "continuous", roundness: 0.2 }
+        : { type: cw ? "curvedCW" : "curvedCCW", roundness: 0.15 + 0.15 * Math.floor(i / 2) };
+      // hover: only the three checks, in order (containment has none)
+      const checks = kind === "containment" ? [] : checkScores(e).map((c) =>
+        `${c.value == null ? "·" : c.value >= c.min ? "✓" : "✗"} ${c.name}: ${c.text}`);
+      const title = [`${cap(KIND_LABEL[kind])} · ${e.strength}`, ...checks].join("\n");
+      const arrow = { to: { enabled: true, scaleFactor: strong ? 0.6 : 0.8 } };
       return {
-        id: e.id, from: e.source, to: e.target, arrows: "to",
-        label: kind === "containment" ? "" : fieldLabel(e),
-        title: `${cap(KIND_LABEL[kind])} · ${edgeStatus(e)}\n${e.reason || ""}`,
-        color: { color: COLORS[kind][e.origin === "human" ? "human" : "agent"] },
-        width: kind === "containment" ? 2 : 2.5,
-        dashes: e.strength === "strong" ? false : [3, 5],
-        font: { size: 11, color: "#52514e", strokeWidth: 3, strokeColor: "#fcfcfb" },
-        smooth: group.length === 1 ? { type: "dynamic" }
-          : { type: cw ? "curvedCW" : "curvedCCW", roundness: 0.12 + 0.14 * Math.floor(i / 2) },
+        id: e.id, from: e.source, to: e.target, arrows: arrow, arrowStrikethrough: false,
+        label: kind === "containment" ? "" : fieldLabel(e), title,
+        color: { color: COLORS[kind].agent }, width, selectionWidth: 1, hoverWidth: 0.5, dashes, smooth,
+        font: { size: fs(10), color: "#52514e", background: "rgba(255, 255, 255, .9)", strokeWidth: 0,
+                face: "system-ui, sans-serif" },
       };
     });
     const data = { nodes: new vis.DataSet(visNodes), edges: new vis.DataSet(links) };
+    dataRef.current = { ...data, links };
+    setFocus(null);
     if (!net.current) {
       net.current = new vis.Network(ref.current, data, {
-        physics: { solver: "forceAtlas2Based", forceAtlas2Based: { springLength: 140 }, stabilization: { iterations: 250 } },
-        interaction: { hover: true },
+        // spread out: strong repulsion, long springs, no overlapping boxes; the layout is frozen once settled
+        physics: { solver: "forceAtlas2Based",
+                   forceAtlas2Based: { gravitationalConstant: full ? -120 : -50, centralGravity: 0.01,
+                                       springLength: full ? 170 : 100, springConstant: 0.05, avoidOverlap: 1 },
+                   stabilization: { iterations: 600, fit: false } },
+        interaction: { hover: true, tooltipDelay: 150, navigationButtons: false, keyboard: false,
+                       zoomView: true, zoomSpeed: 0.6 },
       });
+      const settle = () => {
+        net.current.setOptions({ physics: { enabled: false } });
+        stretchToCanvas();
+        fit(false);
+      };
+      net.current.on("stabilizationIterationsDone", settle);
+      net.current.on("stabilized", () => fit(false));
+      net.current.on("click", (p) => setFocus(p.nodes[0] || null));
     } else {
+      net.current.setOptions({ physics: { enabled: true } });
       net.current.setData(data);
     }
   }, [nodes, edges]);
 
-  useEffect(() => {    // re-fit when the card is resized (never zooms in beyond 100%)
+  // zoom so the graph fills the card (the full-window graph may zoom in, the small one never beyond 100%)
+  const fit = (animate = true) => net.current?.fit({ maxZoomLevel: full ? 1.5 : 1,
+    animation: animate ? { duration: 400, easingFunction: "easeOutQuad" } : false });
+  // The settled layout is roughly round while the card is wide: stretch it (at most 2x) to the card's
+  // proportions, so the graph fills the space instead of shrinking into the middle.
+  const stretchToCanvas = () => {
+    const pos = net.current.getPositions();
+    const ids = Object.keys(pos);
+    if (ids.length < 3 || !ref.current) return;
+    const xs = ids.map((id) => pos[id].x), ys = ids.map((id) => pos[id].y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const gw = Math.max(x1 - x0, 1), gh = Math.max(y1 - y0, 1);
+    const want = ref.current.clientWidth / Math.max(ref.current.clientHeight, 1), have = gw / gh;
+    const sx = have < want ? Math.min(want / have, 2) : 1;
+    const sy = have > want ? Math.min(have / want, 2) : 1;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    for (const id of ids) net.current.moveNode(id, cx + (pos[id].x - cx) * sx, cy + (pos[id].y - cy) * sy);
+  };
+  const zoomBy = (f) => {
+    if (!net.current) return;
+    const scale = Math.max(0.1, Math.min(net.current.getScale() * f, 4));
+    net.current.moveTo({ scale, position: net.current.getViewPosition(),
+                         animation: { duration: 200, easingFunction: "easeOutQuad" } });
+  };
+  const relayout = () => {
+    setFocus(null);
+    net.current?.setOptions({ physics: { enabled: true } });
+    net.current?.stabilize(600);
+  };
+
+  // a clicked entity: it, its neighbours and their relationships stay lit, the rest fades
+  useEffect(() => {
+    const d = dataRef.current;
+    if (!d || !net.current) return;
+    const near = focus ? new Set([focus, ...net.current.getConnectedNodes(focus)]) : null;
+    const lit = focus ? new Set(net.current.getConnectedEdges(focus)) : null;
+    d.nodes.update(d.nodes.getIds().map((id) => ({ id, opacity: !near || near.has(id) ? 1 : 0.15 })));
+    d.edges.update(d.links.map((e) => {
+      const on = !lit || lit.has(e.id);
+      const color = { ...e.color, opacity: on ? 1 : 0.07 };
+      return { id: e.id, color,
+               font: { ...e.font, color: on ? e.font.color : "rgba(0,0,0,0)", background: on ? e.font.background : "rgba(0,0,0,0)" } };
+    }));
+  }, [focus]);
+
+  useEffect(() => {    // re-fit when the card is resized
     if (!ref.current || !window.ResizeObserver) return;
     let t;
-    const ro = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => net.current?.fit({ maxZoomLevel: 1 }), 150); });
+    const ro = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(fit, 150); });
     ro.observe(ref.current);
     return () => { clearTimeout(t); ro.disconnect(); };
   }, []);
@@ -1045,10 +1176,21 @@ function GraphCard({ title, nodes, edges, onExpand, onMinimize, minimizeLabel = 
     <div className=${`card ${full ? "graph-card-full" : ""}`}>
       <div className="card-head">
         <h2>${title}</h2>
+        ${focus ? html`<span className="graph-focus">Showing <b>${disp(focus)}</b> and its neighbours ·
+          <button className="link-btn" onClick=${() => setFocus(null)}>show all</button></span>`
+          : html`<span className="graph-hint">Click an entity to highlight its relationships · scroll to zoom · drag to move</span>`}
+        <button className="ghost-btn" onClick=${fit} title="Zoom to fit the whole graph">Fit</button>
+        <button className="ghost-btn" onClick=${relayout} title="Lay the graph out again">Re-layout</button>
         ${onExpand && html`<button className="expand-btn" onClick=${onExpand} title="Show the graph full-window">Expand</button>`}
         ${onMinimize && html`<button className="expand-btn" onClick=${onMinimize} title="Back to the steps (Esc)">${minimizeLabel}</button>`}
       </div>
-      <div className=${`graph ${full ? "graph-full" : ""}`} ref=${ref}></div>
+      <div className="graph-wrap">
+        <div className=${`graph ${full ? "graph-full" : ""}`} ref=${ref}></div>
+        <div className="zoom-ctl">
+          <button onClick=${() => zoomBy(1.3)} title="Zoom in (or scroll up on the graph)" aria-label="Zoom in">+</button>
+          <button onClick=${() => zoomBy(1 / 1.3)} title="Zoom out (or scroll down on the graph)" aria-label="Zoom out">−</button>
+        </div>
+      </div>
       <${Legend} kinds=${["containment", "base", "sub"]} matrix=${false} />
     </div>`;
 }
@@ -1068,15 +1210,84 @@ function ExpandedGraph({ db, stage, nodes, edges, onMinimize, minimizeLabel, tit
     </div>`;
 }
 
-function Brand() {
+const TAGLINE = html`From darkness to <span className="accent">knowledge</span>`;
+const FULL_TITLE = "Flexible Knowledge Harness through Pseudo‑Graphs with Human‑in‑the‑Loop for Clinical Trial Applications";
+
+// Header brand: the logo and tagline; a click goes back to the database selection.
+function Brand({ onHome }) {
+  const logo = html`<img className="brand-logo" src="/images/flekh_logo.png" alt="FLEKH" />`;
   return html`
     <div className="brand">
-      <img className="brand-logo" src="/images/data_facile.png" alt="DataFacile logo" />
-      <div className="brand-text">
-        <h1>DataFacile</h1>
-        <div className="brand-tagline">Conceptual model discovery for NoSQL databases through <span className="accent">Pseudo-Graph</span> based Explanations</div>
-      </div>
+      ${onHome ? html`<button className="brand-btn" onClick=${onHome} title="Back to database selection">${logo}</button>` : logo}
+      <div className="brand-tagline">${TAGLINE}</div>
     </div>`;
+}
+
+const GET_STARTED = [
+  { title: "Run a MongoDB server", text: "Any MongoDB instance FLEKH can reach." },
+  { title: "Store your entities", text: "One collection per entity." },
+  { title: "Skip the relationships", text: "FLEKH finds how your entities connect, automatically." },
+];
+
+// First page: logo, tagline, full title, what FLEKH is, then the database to explore.
+function Landing({ dbs, error, onSelect }) {
+  const [counts, setCounts] = useState({});   // db -> number of collections
+  useEffect(() => {
+    (dbs || []).forEach((d) => api(`/api/databases/${d}/entities`)
+      .then((cols) => setCounts((c) => ({ ...c, [d]: cols.length }))).catch(() => {}));
+  }, [dbs]);
+  return html`
+    <main className="landing">
+      <div className="landing-glow"></div>
+      <section className="hero">
+        <img className="hero-logo" src="/images/flekh_logo.png" alt="FLEKH" />
+        <p className="hero-tagline">${TAGLINE}</p>
+        <h1 className="hero-title">${FULL_TITLE}</h1>
+      </section>
+
+      <section className="intro">
+        <p className="intro-lead"><b>FLEKH is a knowledge harness generator.</b> It discovers what your entities contain
+          and how they relate, as a pseudo-graph you validate.</p>
+        <div className="intro-steps">
+          ${GET_STARTED.map((s, i) => html`
+            <div key=${i} className="intro-step">
+              <span className="intro-num">${i + 1}</span>
+              <div><b>${s.title}</b><p>${s.text}</p></div>
+            </div>`)}
+        </div>
+        <div className="intro-row">
+          <span className="intro-label">Built for</span>
+          ${["Knowledge harnesses for AI agents", "Visualization & relationship discovery", "Machine learning experiments"]
+            .map((t) => html`<span key=${t} className="chip chip-gold">${t}</span>`)}
+        </div>
+      </section>
+
+      <section className="db-picker">
+        <h2>Choose a database to explore</h2>
+        <p className="db-picker-sub">In four reviewed steps, FLEKH builds the knowledge harness, and you validate each one.</p>
+        ${error ? html`<div className="db-empty">Could not reach MongoDB: ${error}</div>`
+          : dbs === null ? html`<div className="db-empty">Looking for databases…</div>`
+          : !dbs.length ? html`<div className="db-empty">No databases found. Load one into MongoDB, then reload this page.</div>`
+          : html`<div className="db-grid">
+              ${dbs.map((d, i) => html`
+                <button key=${d} className="db-card" style=${{ animationDelay: `${0.25 + i * 0.06}s` }} onClick=${() => onSelect(d)}>
+                  <span className="db-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                      <ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" /><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
+                    </svg>
+                  </span>
+                  <span className="db-text">
+                    <span className="db-name">${d}</span>
+                    <span className="db-meta">${counts[d] == null ? "…" : `${counts[d]} collection${counts[d] === 1 ? "" : "s"}`}</span>
+                  </span>
+                  <span className="db-go" aria-hidden="true">→</span>
+                </button>`)}
+            </div>`}
+        <ol className="landing-steps">
+          ${STEPS.map((s) => html`<li key=${s.n}><span>${s.n}</span>${s.label}</li>`)}
+        </ol>
+      </section>
+    </main>`;
 }
 
 createRoot(document.getElementById("root")).render(html`<${App} />`);

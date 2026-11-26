@@ -1,35 +1,34 @@
 """
-FastAPI backend of the Conceptual Agent Harness: it infers the conceptual model
+FLEKH (Flexible Knowledge Harness through Pseudo-Graphs with Human-in-the-Loop for
+Clinical Trial Applications), from darkness to knowledge. FastAPI backend: it infers the conceptual model
 (Relationship Pseudo-Graph) of a MongoDB database in four reviewed steps.
 
 Run from the project root:   python app.py      ->  http://127.0.0.1:8000
 (or: uvicorn app:app --port 8000)
 """
-import sys
 import threading
 import uuid
 from pathlib import Path
 from typing import List, Literal, Optional
 
 ROOT = Path(__file__).resolve().parent
-SCHEMA_DIR = ROOT / "Infer_Schema"
-# the schema modules import each other by plain name (from profiler import ...)
-sys.path.insert(0, str(SCHEMA_DIR))
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-import registry
-from mongo import client
-from pipeline import infer_associations, infer_structure
+from Infer_Schema import registry
+from Infer_Schema.mongo import client
+from Infer_Schema.pipeline import infer_associations, infer_structure
 
-HIDDEN_DBS = {"admin", "config", "local"}
+HIDDEN_DBS = {"admin", "config", "local"}   # MongoDB's own databases
+# databases not to show
+HIDDEN_DBS |= {"REMISSION"}
 STATIC = ROOT / "Frontend"       # index.html + app.js, served under /static
 IMAGES = ROOT / "Images"
 
-app = FastAPI(title="Conceptual Agent Harness")
+app = FastAPI(title="FLEKH")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 app.mount("/images", StaticFiles(directory=IMAGES), name="images")
 
@@ -163,7 +162,6 @@ class Edge(BaseModel):
     agent_strength: Optional[str] = None
     overlap: Optional[float] = None
     target_key_ratio: Optional[float] = None
-    reason: str = ""
 
 
 class RelationshipsRequest(BaseModel):

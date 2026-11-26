@@ -26,21 +26,23 @@ Adjacency_List    THE PSEUDO-GRAPH, rebuilt from the validated steps after every
     Each relationship sits on its source entity:
         {entity (target), relationship_type: "containment" | "associative", step, weight (1 | 0.5),
          strength, type: "structural" | "heuristic" | "user_defined", direction: "outgoing",
-         source_field, target_field, overlap, target_key_ratio, name_similarity, reason}
+         source_field, target_field, target_key_ratio, name_similarity, overlap}
+    (associative relationships store only these three check scores: uniqueness, similarity, inclusion)
     Entity names are in CAPITALS; "path" keeps the field names as stored in MongoDB.
 """
 import re
 from datetime import datetime, timezone
 
-from mongo import client
-from pipeline import active_entities
-from relations import STRENGTH_WEIGHT, verify_edge
+from .mongo import client
+from .pipeline import active_entities
+from .relations import STRENGTH_WEIGHT, verify_edge
 
 AGENT_DB_PREFIX = "Agent"
 GRAPH_COLLECTION = "Adjacency_List"
 STATE_COLLECTION = "Inference_State"
 SUB_ENTITY_KIND = {"object": "nested key-value pairs", "array": "a list of key-value objects",
                    "map": "a map whose keys are data"}
+DROPPED_FIELDS = ("reason", "rule")   # no longer stored: a relationship keeps only its three check scores
 VERSION = 2               # states written by the earlier 4-step design keep only step 1
 
 
@@ -73,7 +75,23 @@ def latest(db_name):
         _state(db_name).delete_many({"db_name": db_name})
         if doc:
             _state(db_name).insert_one(dict(doc))
+    if doc and _strip_dropped(doc):        # states saved before reasons were dropped
+        _state(db_name).update_one({"db_name": db_name},
+                                   {"$set": {k: doc[k] for k in ("step3", "step4") if doc.get(k)}})
+        sync_adjacency_list(db_name)
     return doc
+
+
+def _strip_dropped(doc):
+    """Remove DROPPED_FIELDS from the step 3 / 4 edges of a state; True when something was removed."""
+    changed = False
+    for k in ("step3", "step4"):
+        for e in (doc.get(k) or {}).get("edges", []):
+            for f in DROPPED_FIELDS:
+                if f in e:
+                    del e[f]
+                    changed = True
+    return changed
 
 
 def adjacency_list(db_name):
@@ -123,6 +141,8 @@ def save_structure(db_name, structure, source):
 def _finalize_edges(db_name, edges, source, entities):
     """Weights from strengths, evidence for relationships a user added, override flags."""
     for e in edges:
+        for k in DROPPED_FIELDS:
+            e.pop(k, None)
         e["strength"] = e.get("strength") or "strong"
         e["weight"] = STRENGTH_WEIGHT[e["strength"]]
         e["kind"] = "associative"
@@ -159,8 +179,8 @@ def _relationship(e, step):
         "weight": STRENGTH_WEIGHT[e["strength"]], "strength": e["strength"],
         "type": "user_defined" if user else "heuristic", "direction": "outgoing",
         "source_field": e.get("source_field"), "target_field": e.get("target_field"),
-        "overlap": e.get("overlap"), "target_key_ratio": e.get("target_key_ratio"),
-        "name_similarity": e.get("name_similarity"), "reason": e.get("reason", ""),
+        "target_key_ratio": e.get("target_key_ratio"), "name_similarity": e.get("name_similarity"),
+        "overlap": e.get("overlap"),
     }
 
 
@@ -196,7 +216,6 @@ def build_adjacency_list(state):
                     "entity": name, "relationship_type": "containment", "step": 2,
                     "weight": 1.0, "strength": "strong", "type": "structural", "direction": "outgoing",
                     "source_field": e["path"].split(".")[-1], "target_field": None,
-                    "reason": f"{e['parent']} holds {e['name']} as {SUB_ENTITY_KIND[e['kind']]}.",
                 })
             nodes[name]["properties"] = [p["name"] for p in e["properties"]]
 

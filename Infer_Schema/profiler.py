@@ -11,14 +11,12 @@ When the objects of a field use more than MAX_KEYS different keys, the keys are 
 (gene names, dates, ...), not field names. Such a sub-entity is kept whole, of kind "map",
 and not split further.
 """
-from mongo import client
+from .mongo import client
 
 SAMPLE_SIZE = 2000          # documents sampled per base entity
-LARGE_ENTITY = 200_000      # above this an entity is a fact table: it may reference others,
-                            # but nothing references it
 MAX_DEPTH = 8               # deeper nesting stays inside the deepest sub-entity
 MAX_KEYS = 50               # more different keys than this: the object is a map (keys are data)
-MAX_DISTINCT = 500_000      # cap on the values read from the database for one property
+TARGET_SAMPLE = 50_000      # documents sampled to check a target property B.g (uniqueness, inclusion)
 
 
 def _type_name(value):
@@ -57,7 +55,7 @@ def profile_tree(db_name, collection):
 
 def _walk(out, records, name, base, parent, path, kind, depth, count):
     node = {"name": name, "base": base, "parent": parent, "path": path, "kind": kind,
-            "depth": depth, "count": count, "is_large": count > LARGE_ENTITY,
+            "depth": depth, "count": count,
             "sampled": len(records), "properties": {}, "children": []}
     out.append(node)
     keys = {k for rec in records for k in rec}
@@ -102,22 +100,25 @@ def _walk(out, records, name, base, parent, path, kind, depth, count):
             }
 
 
-def distinct_values(db_name, base, path, field, sample=False):
+def sample_values(db_name, base, path, field, size=TARGET_SAMPLE):
     """
-    Distinct (normalized) values of property `field` of the entity at `path` inside
-    collection `base`, read from the whole collection (or a sample of it).
+    (distinct normalized values, number of records) of property `field` of the entity at `path`
+    inside collection `base`, from a random sample of `size` documents (the whole collection
+    when it is smaller). Records = records of the entity in the sample, with or without the field.
     $unwind on every level opens lists of sub-entities; on a plain object it is a no-op.
     """
     full = f"{path}.{field}" if path else field
     parts = full.split(".")
-    pipeline = [{"$sample": {"size": SAMPLE_SIZE}}] if sample else []
-    pipeline += [{"$unwind": "$" + ".".join(parts[:i])} for i in range(1, len(parts) + 1)]
-    pipeline += [{"$group": {"_id": "$" + full}}, {"$limit": MAX_DISTINCT}]
+    pipeline = [{"$sample": {"size": size}}]
+    pipeline += [{"$unwind": "$" + ".".join(parts[:i])} for i in range(1, len(parts))]       # the entity's records
+    pipeline += [{"$unwind": {"path": "$" + full, "preserveNullAndEmptyArrays": True}},     # list values
+                 {"$group": {"_id": "$" + full, "n": {"$sum": 1}}}]
     try:
-        rows = client[db_name][base].aggregate(pipeline, allowDiskUse=True)
-        return {normalize(r["_id"]) for r in rows if r["_id"] is not None and not isinstance(r["_id"], dict)}
+        rows = list(client[db_name][base].aggregate(pipeline, allowDiskUse=True))
     except Exception:       # a field name MongoDB cannot address (e.g. containing "$")
-        return set()
+        return set(), 0
+    values = {normalize(r["_id"]) for r in rows if r["_id"] is not None and not isinstance(r["_id"], dict)}
+    return values, sum(r["n"] for r in rows)
 
 
 def public(node):

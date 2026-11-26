@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 300" width="780" height="300">
+  <defs>
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@900&amp;display=swap');
+      .word { font-family: 'Poppins', 'Montserrat', 'Arial Black', 'Segoe UI', sans-serif; font-weight: 900; }
+    </style>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1d5fc0"/>
+      <stop offset="0.45" stop-color="#2a78d6"/>
+      <stop offset="1" stop-color="#8e44ad"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#0b1f4a" flood-opacity="0.35"/>
+    </filter>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe14d"/>
+      <stop offset="0.55" stop-color="#ffc21a"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+    <path id="sparkle" fill="url(#gold)"
+          d="M 0 -100 C 8 -34, 34 -8, 100 0 C 34 8, 8 34, 0 100 C -8 34, -34 8, -100 0 C -34 -8, -8 -34, 0 -100 Z"
+          stroke="#f5a400" stroke-width="5" stroke-linejoin="round"/>
+  </defs>
+
+  <!-- Gradient background -->
+  <rect width="780" height="300" rx="36" fill="url(#bg)"/>
+
+  <!-- Sparkles: big one at the bottom, two small ones top-left and top-right -->
+  <g filter="url(#shadow)">
+    <use href="#sparkle" transform="translate(124 186) scale(0.72)"/>
+    <use href="#sparkle" transform="translate(66 84) scale(0.32)"/>
+    <use href="#sparkle" transform="translate(182 84) scale(0.32)"/>
+  </g>
+
+  <!-- Cursive function-style ƒ -->
+  <g transform="translate(8 0)" filter="url(#shadow)" fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 352 92 C 346 64, 306 62, 298 98 C 290 136, 284 180, 274 222 C 266 256, 238 268, 222 246"
+          stroke-width="18"/>
+    <path d="M 262 146 L 336 146" stroke-width="14"/>
+  </g>
+
+  <!-- Bold "lekh" -->
+  <text class="word" x="374" y="206" font-size="138" fill="#ffffff" filter="url(#shadow)" textLength="372" lengthAdjust="spacingAndGlyphs">LEKH</text>
+</svg>
