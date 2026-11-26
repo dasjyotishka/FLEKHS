@@ -49,7 +49,7 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const disp = (name) => (name || "").toUpperCase();
 const lastPart = (name) => name.split(".").pop();
 const isWithin = (a, b) => a === b || a.startsWith(`${b}.`);
-// which pairs of entities each step relates (same rule as Infer_Schema/pipeline.py)
+// which pairs of entities each step relates (same rule as Build_Knowledge_Harness/pipeline.py)
 const PAIR_RULE = {
   3: (a, b) => !a.includes(".") && !b.includes("."),
   4: (a, b) => (a.includes(".") || b.includes(".")) && !isWithin(a, b) && !isWithin(b, a),

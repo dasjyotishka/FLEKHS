@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" />
-  <img alt="MongoDB" src="https://img.shields.io/badge/MongoDB-any%20server-47A248?logo=mongodb&logoColor=white" />
-  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white" />
-  <img alt="React" src="https://img.shields.io/badge/React-no%20build%20step-61DAFB?logo=react&logoColor=black" />
-  <img alt="No LLM" src="https://img.shields.io/badge/LLM-not%20needed-8e44ad" />
+  <picture><img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" /></picture>
+  <picture><img alt="MongoDB" src="https://img.shields.io/badge/MongoDB-any%20server-47A248?logo=mongodb&logoColor=white" /></picture>
+  <picture><img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white" /></picture>
+  <picture><img alt="React" src="https://img.shields.io/badge/React-no%20build%20step-61DAFB?logo=react&logoColor=black" /></picture>
+  <picture><img alt="No LLM" src="https://img.shields.io/badge/LLM-not%20needed-8e44ad" /></picture>
 </p>
 
 ---
@@ -77,19 +77,19 @@ For a database `<db>`, FLEKH creates a companion database **`Agent_<db>`** with 
 
 ```
 FLEKH/
-├── app.py                  # FastAPI server (API + serves the web app)
+├── app.py                    # FastAPI server (API + serves the web app)
 ├── requirements.txt
-├── .env                    # MONGO_URI (you create it, not committed)
-├── Infer_Schema/           # the inference engine
-│   ├── profiler.py         #   step 2: sub-entities, properties, containment
-│   ├── relations.py        #   steps 3-4: uniqueness, similarity, inclusion
-│   ├── semantic.py         #   name embeddings (all-MiniLM-L6-v2)
-│   ├── pipeline.py         #   the four steps
-│   ├── registry.py         #   Agent_<db>: Inference_State + Adjacency_List
-│   └── mongo.py            #   MongoDB client
-├── Frontend/               # React single-page app (no build step) + vis-network graph
-├── Data_Download/          # scripts that load the public demo datasets into MongoDB
-└── Images/                 # logo and favicon
+├── .env                      # MONGO_URI (you create it, not committed)
+├── Build_Knowledge_Harness/  # the inference engine
+│   ├── profiler.py           #   step 2: sub-entities, properties, containment
+│   ├── relations.py          #   steps 3-4: uniqueness, similarity, inclusion
+│   ├── semantic.py           #   name embeddings (all-MiniLM-L6-v2)
+│   ├── pipeline.py           #   the four steps
+│   ├── registry.py           #   Agent_<db>: Inference_State + Adjacency_List
+│   └── mongo.py              #   MongoDB client
+├── Frontend/                 # React single-page app (no build step) + vis-network graph
+├── Data_Download/            # scripts that load the public demo datasets into MongoDB
+└── Images/                   # logo and favicon
 ```
 
 ---
@@ -217,7 +217,7 @@ The pseudo-graph and inference_states is stored in MongoDB as two collections in
 
 ## Tuning
 
-The thresholds live in [`Infer_Schema/relations.py`](Infer_Schema/relations.py), and the sample sizes in [`Infer_Schema/profiler.py`](Infer_Schema/profiler.py).
+The thresholds live in [`Build_Knowledge_Harness/relations.py`](Build_Knowledge_Harness/relations.py), and the sample sizes in [`Build_Knowledge_Harness/profiler.py`](Build_Knowledge_Harness/profiler.py).
 
 | Parameter | Default | Meaning |
 |---|---:|---|

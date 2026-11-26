@@ -18,9 +18,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from Infer_Schema import registry
-from Infer_Schema.mongo import client
-from Infer_Schema.pipeline import infer_associations, infer_structure
+from Build_Knowledge_Harness import registry
+from Build_Knowledge_Harness.mongo import client
+from Build_Knowledge_Harness.pipeline import infer_associations, infer_structure
 
 HIDDEN_DBS = {"admin", "config", "local"}   # MongoDB's own databases
 # databases not to show
