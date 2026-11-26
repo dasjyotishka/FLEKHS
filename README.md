@@ -55,14 +55,14 @@ when the previous one is validated.
 |---|---|
 | **Uniqueness** | Does `g` identify the records of `B`, like a key? |
 | **Similarity** | Do the names say that `f` points to `B`? (embedding similarity of names) |
-| **Inclusion** | Do the values of `f` exist in `g`? (also `Patient/123`-style compound references) |
+| **Inclusion** | Do the values of `f` exist in `g`? |
 
 - An association is **strong** (weight 1) when names and values agree.
 - It is **weak** (weight 0.5) when only one of the two holds.
 - Uniqueness is always required.
 - Everything is estimated from **bounded samples**, so a collection with 40 million documents costs about as much as a small one.
 
-### What FLEKH writes
+### What FLEKH builds
 
 For a database `<db>`, FLEKH creates a companion database **`Agent_<db>`** with two collections:
 
@@ -130,7 +130,7 @@ MONGO_URI=mongodb://localhost:27017
 
 ## 1. Download the data
 
-FLEKH works on **any** MongoDB database with one collection per entity. To reproduce the demo,
+FLEKH works on **any** schema with entities of your source schema being stored in corresponding MongoDB collections. To reproduce the demo,
 load the two public datasets below. Both scripts read `MONGO_URI` from `.env`.
 
 ### CMI-PB (purely relational)
@@ -169,7 +169,7 @@ The IMpower150 trial data used in the paper (one nested document per patient, wi
 aggregated and gene-mutation time series) is **not publicly distributed**, so no download script
 is provided.
 
-### Your own data
+### Discover with your own data!
 
 Import each entity as its own collection, and do not worry about keys. For example:
 
@@ -210,21 +210,8 @@ server uses.
 
 ### Read the harness
 
-The harness is plain MongoDB, so an agent, a notebook or `mongosh` can read it directly. Non-alphanumeric
-characters in the database name become `_`, so `CMI-PB` becomes `Agent_CMI_PB`:
+The pseudo-graph and inference_states is stored in MongoDB as two collections in a new database `Agent_<original database>`, so an agent, a notebook or `mongosh` can read it directly. 
 
-```javascript
-use Agent_CMI_PB
-// every entity with its outgoing relationships
-db.Adjacency_List.find({}, { entity: 1, relationships: 1 })
-// only the strong associations
-db.Adjacency_List.aggregate([
-  { $unwind: "$relationships" },
-  { $match: { "relationships.relationship_type": "associative", "relationships.strength": "strong" } },
-  { $project: { _id: 0, from: "$entity", to: "$relationships.entity",
-                via: { $concat: ["$relationships.source_field", " -> ", "$relationships.target_field"] } } }
-])
-```
 
 ---
 
