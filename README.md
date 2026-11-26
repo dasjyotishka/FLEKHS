@@ -104,7 +104,6 @@ FLEKH/
 - A **MongoDB** server FLEKH can reach. This can be local ([Community Server](https://www.mongodb.com/try/download/community)), in Docker, or MongoDB Atlas.
 - **Internet access on first run.** The embedding model is downloaded from Hugging Face once, and the web page loads React and vis-network from a CDN.
 
-> 💡 Quick local MongoDB with Docker: `docker run -d -p 27017:27017 --name mongo mongo:7`
 
 ### Install
 
@@ -152,8 +151,6 @@ python Data_Download/download_from_CMI-PB.py
   - `FRESH_START = True` drops the collections and starts over.
   - Otherwise the gene expression download continues from where it stopped.
 
-> ⚠️ In the current script, `main()` only runs the gene expression download, because
-> `load_normal_tables()` is commented out. Uncomment it to load the ten other tables as well.
 
 ### MIMIC-IV Clinical Database Demo on FHIR (relational + nested)
 
