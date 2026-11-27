@@ -87,7 +87,7 @@ FRESH_START = False   # True: delete the collection and download everything agai
 def load_normal_tables(tables=TABLES + SUPPLEMENTARY_TABLES, connection_string=MONGO_URI):
     for table in tables:
         with MongoClient(connection_string) as client:
-            coll = client["CMI-PB"][table]
+            coll = client["CMI_PB"][table]
             if FRESH_START:
                 coll.drop()
             n = row_count(table)
@@ -100,7 +100,7 @@ def load_gene_expression(table, order, connection_string=MONGO_URI):
     keys = order.split(",")
 
     with MongoClient(connection_string) as client:
-        coll = client["CMI-PB"][table]
+        coll = client["CMI_PB"][table]
         if FRESH_START:
             coll.drop()
             offset = 0
@@ -128,7 +128,7 @@ def load_gene_expression(table, order, connection_string=MONGO_URI):
 
         if docs:
             with MongoClient(connection_string) as client:   # open
-                result = client["CMI-PB"][table].insert_many(docs)      # save
+                result = client["CMI_PB"][table].insert_many(docs)      # save
             # connection closed here
             print(f"  offset {offset:,}: {len(result.inserted_ids)} rows inserted")
         else:
@@ -139,7 +139,7 @@ def load_gene_expression(table, order, connection_string=MONGO_URI):
         offset += LIMIT                                                # next section
 
     with MongoClient(connection_string) as client:
-        print(f"{table}: {client['CMIPD'][table].count_documents({}):,} documents in collection")
+        print(f"{table}: {client['CMI_PB'][table].count_documents({}):,} documents in collection")
 
 
 def main():
