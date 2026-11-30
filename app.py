@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from Build_Knowledge_Harness import registry
 from Build_Knowledge_Harness.mongo import client
 from Build_Knowledge_Harness.pipeline import infer_associations, infer_structure
+from Build_Knowledge_Harness.relations import rules
 
 HIDDEN_DBS = {"admin", "config", "local"}   # MongoDB's own databases
 # databases not to show
@@ -51,9 +52,9 @@ def index():
 
 @app.get("/api/databases")
 def databases():
-    # Agent_* databases hold the graphs this app writes, never data to analyse
+    # KH_* databases hold the knowledge harnesses this app writes, never data to analyse
     return sorted(d for d in client.list_database_names()
-                  if d not in HIDDEN_DBS and not d.startswith(registry.AGENT_DB_PREFIX))
+                  if d not in HIDDEN_DBS and not d.startswith(registry.KH_DB_PREFIX))
 
 
 @app.get("/api/databases/{db_name}/entities")
@@ -68,9 +69,18 @@ def entities(db_name: str):
 class InferRequest(BaseModel):
     db_name: str
     step: Literal[2, 3, 4]
+    # steps 3 and 4: the association criteria chosen by the user (defaults where missing):
+    # min_key_ratio (uniqueness), name_sim (similarity), min_overlap (inclusion), min_distinct
+    criteria: Optional[dict] = None
 
 
-def _run_step(db_name, step, log):
+@app.get("/api/rules")
+def default_rules():
+    """The default association criteria and fixed settings, before any run."""
+    return rules()
+
+
+def _run_step(db_name, step, log, criteria=None):
     """Run the agent for one step on what the user validated before it, and store the draft."""
     state = registry.latest(db_name)
     if not registry.validated(state, step - 1):
@@ -78,7 +88,7 @@ def _run_step(db_name, step, log):
     if step == 2:
         bases = [e["name"] for e in state["step1"]["entities"]]
         return registry.save_structure(db_name, infer_structure(db_name, bases, log=log), "agent")
-    result = infer_associations(db_name, state["step2"], step, log=log)
+    result = infer_associations(db_name, state["step2"], step, log=log, criteria=criteria)
     return registry.save_relationships(db_name, step, result, "agent")
 
 
@@ -89,7 +99,7 @@ def start_inference(req: InferRequest):
 
     def work():
         try:
-            _run_step(req.db_name, req.step, job["log"].append)
+            _run_step(req.db_name, req.step, job["log"].append, criteria=req.criteria)
             job["log"].append(f"Draft saved to {registry.agent_db_name(req.db_name)}.{registry.STATE_COLLECTION}. "
                               f"Validate it to add it to the pseudo-graph ({registry.GRAPH_COLLECTION}).")
             job["status"] = "done"

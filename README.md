@@ -5,7 +5,7 @@
 <h3 align="center"><i>From darkness to knowledge</i></h3>
 
 <p align="center">
-  <b>Flexible Knowledge Harness through Pseudo-Graphs with Human-in-the-Loop for Clinical Trial Applications</b>
+  <b>Flexible Knowledge Harness through Pseudo-Graphs for Clinical Trial Applications</b>
 </p>
 
 <p align="center">
@@ -49,22 +49,10 @@ when the previous one is validated.
 | **3** | **Associations between base entities** | Set each to strong / weak / off, or add your own |
 | **4** | **Associations involving sub-entities** | Same as step 3 |
 
-### The three criteria for an association `A.f → B.g`
-
-| Criterion | Question it answers |
-|---|---|
-| **Uniqueness** | Does `g` identify the records of `B`, like a key? |
-| **Similarity** | Do the names say that `f` points to `B`? (embedding similarity of names) |
-| **Inclusion** | Do the values of `f` exist in `g`? |
-
-- An association is **strong** (weight 1) when names and values agree.
-- It is **weak** (weight 0.5) when only one of the two holds.
-- Uniqueness is always required.
-- Everything is estimated from **bounded samples**, so a collection with 40 million documents costs about as much as a small one.
 
 ### What FLEKH builds
 
-For a database `<db>`, FLEKH creates a companion database **`Agent_<db>`** with two collections:
+For a database `<db>`, FLEKH creates a companion database **`KH_<db>`** with two collections:
 
 | Collection | Content |
 |---|---|
@@ -85,7 +73,7 @@ FLEKH/
 │   ├── relations.py          #   steps 3-4: uniqueness, similarity, inclusion
 │   ├── semantic.py           #   name embeddings (all-MiniLM-L6-v2)
 │   ├── pipeline.py           #   the four steps
-│   ├── registry.py           #   Agent_<db>: Inference_State + Adjacency_List
+│   ├── registry.py           #   KH_<db>: Inference_State + Adjacency_List
 │   └── mongo.py              #   MongoDB client
 ├── Frontend/                 # React single-page app (no build step) + vis-network graph
 ├── Data_Download/            # scripts that load the public demo datasets into MongoDB
@@ -191,7 +179,7 @@ python app.py
 
 Then open **http://127.0.0.1:8000**. (Alternatively, run `uvicorn app:app --port 8000`.)
 
-1. **Choose a database** on the landing page. Every database on the server is listed, except MongoDB's own and the `Agent_*` databases FLEKH writes.
+1. **Choose a database** on the landing page. Every database on the server is listed, except MongoDB's own and the `KH_*` databases FLEKH writes.
 2. **Step 1 · Base entities.** Keep the collections you want to analyse, then **Validate**.
 3. **Step 2 · Sub-entities & containment.** Click **Infer**.
    - FLEKH samples each collection and shows a searchable tree of sub-entities and properties.
@@ -210,14 +198,19 @@ server uses.
 
 ### Read the harness
 
-The pseudo-graph and inference_states is stored in MongoDB as two collections in a new database `Agent_<original database>`, so an agent, a notebook or `mongosh` can read it directly. 
+The pseudo-graph and inference_states is stored in MongoDB as two collections in a new database `KH_<original database>`, so an agent, a notebook or `mongosh` can read it directly. 
 
 
 ---
 
 ## Tuning
 
-The thresholds live in [`Build_Knowledge_Harness/relations.py`](Build_Knowledge_Harness/relations.py), and the sample sizes in [`Build_Knowledge_Harness/profiler.py`](Build_Knowledge_Harness/profiler.py).
+The four association criteria (the first four rows below) can be changed **in the app**, in the
+*Association criteria* panel of steps 3 and 4: move a slider, click **Apply and re-infer**, review the
+new draft and validate it. The criteria used are stored with each draft in `Inference_State`
+(`step3.rules`, `step4.rules`), next to the defaults.
+
+The defaults live in [`Build_Knowledge_Harness/relations.py`](Build_Knowledge_Harness/relations.py), and the sample sizes in [`Build_Knowledge_Harness/profiler.py`](Build_Knowledge_Harness/profiler.py).
 
 | Parameter | Default | Meaning |
 |---|---:|---|

@@ -82,10 +82,12 @@ def _profiles(db_name, structure):
     return profiles
 
 
-def infer_associations(db_name, structure, step, log=print):
-    """Step 3 or 4: associative relationships between the pairs that step allows."""
+def infer_associations(db_name, structure, step, log=print, criteria=None):
+    """Step 3 or 4: associative relationships between the pairs that step allows,
+    under the user's association criteria (defaults where not given). The criteria used
+    are stored with the draft, in its "rules"."""
     profiles = _profiles(db_name, structure)
-    edges = find_relationships(profiles, db_name, PAIR_RULE[step], log=log)
+    edges = find_relationships(profiles, db_name, PAIR_RULE[step], log=log, crit=criteria)
     for e in edges:
         e["step"] = step
-    return {"edges": edges, "rules": rules(), "created_at": _now()}
+    return {"edges": edges, "rules": rules(criteria), "created_at": _now()}

@@ -5,15 +5,12 @@ A relationship A.f -> B.g reads "a value of property f of entity A points at a r
 entity B through property g", like a foreign key. Three checks are made; the UI shows them
 in the order UNIQUENESS (3 below), SIMILARITY (1), INCLUSION (2):
 
-1. SIMILARITY (semantic name match). The embedding model (semantic.py) scores the similarity of
-     a) the two property names                          subject_id  ~ subject_id
-   and, when g is an identifier (its name ends in id / key / code / name / identifier),
-   of B's name with how A names it:
-     b) the property name f                             specimen    ~ SPECIMEN
-     c) the sub-entity that holds f                     managingOrganization.reference ~ ORGANIZATION
-     d) the type written in f's values                  "Patient/123" ~ PATIENT
-   The names match when the best score is at least NAME_SIM. Words shared by the start
-   of every collection name (e.g. "Mimic") are ignored.
+1. SIMILARITY (name match). The better of two scores:
+     a) the embedding model (semantic.py) scores the two property names   subject_id ~ ID_Subject
+     b) direct match: one name contains the other once both are lower-cased and stripped of
+        every character that is not a letter or a digit (score 1)         subject ⊂ subject_id
+   The names match when the score is at least NAME_SIM (the thresholds in capitals are
+   defaults; the user can change them for a run, see criteria()).
 
 Everything is estimated from samples, so a large collection costs no more than a small one:
 A.f from the profile sample (SAMPLE_SIZE documents), B.g from TARGET_SAMPLE documents of B.
@@ -46,29 +43,41 @@ To keep the result readable:
 """
 import math
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 from .profiler import SAMPLE_SIZE, TARGET_SAMPLE, sample_values
 from .semantic import model_label, similarity_matrix, words
 
+# Default association criteria. The user can change them for a run of step 3 or 4 (see criteria()).
 NAME_SIM = 0.75
 MIN_OVERLAP = 0.8
 MIN_KEY_RATIO = 0.3
 MIN_DISTINCT = 5
-REF_SHARE = 0.8             # share of values that must look like "Type/id" to name a type
+DEFAULT_CRITERIA = {"min_key_ratio": MIN_KEY_RATIO, "name_sim": NAME_SIM,
+                    "min_overlap": MIN_OVERLAP, "min_distinct": MIN_DISTINCT}
 STRENGTH_WEIGHT = {"strong": 1.0, "weak": 0.5}
-ID_WORDS = {"id", "key", "code", "name", "identifier"}
 
-_REF = re.compile(r"^([a-z][a-z0-9_]*)/[^/\s]+$")
+_NOT_ALNUM = re.compile(r"[^a-z0-9]")
 _SPLIT = re.compile(r"[/:#|]")
 _INTEGER = re.compile(r"-?\d+")
 _DECIMAL = re.compile(r"-?\d*\.\d+(e-?\d+)?|-?\d+e-?\d+|nan|inf")
 
 
-def rules():
-    """Sent to the UI so the explanation always matches the code."""
-    return {"name_sim": NAME_SIM, "min_overlap": MIN_OVERLAP, "min_key_ratio": MIN_KEY_RATIO,
-            "min_distinct": MIN_DISTINCT, "sample_size": SAMPLE_SIZE, "target_sample": TARGET_SAMPLE,
+def criteria(overrides=None):
+    """The association criteria for a run: the defaults, with the user's values where given.
+    Shares and the similarity score are kept within [0, 1]; min_distinct is a whole number >= 1."""
+    c = dict(DEFAULT_CRITERIA)
+    for k, v in (overrides or {}).items():
+        if k not in c or v is None:
+            continue
+        c[k] = max(1, int(round(float(v)))) if k == "min_distinct" else min(1.0, max(0.0, float(v)))
+    return c
+
+
+def rules(used=None):
+    """Sent to the UI and stored with each draft: the criteria used, the defaults, and the fixed settings."""
+    return {**criteria(used), "defaults": dict(DEFAULT_CRITERIA),
+            "sample_size": SAMPLE_SIZE, "target_sample": TARGET_SAMPLE,
             "strong_weight": STRENGTH_WEIGHT["strong"], "weak_weight": STRENGTH_WEIGHT["weak"],
             "model": model_label()}
 
@@ -112,28 +121,6 @@ def _pct(v):
     return f"{round(v * 100)}%"
 
 
-def _is_id(field):
-    w = words(field).split()
-    return bool(w) and w[-1] in ID_WORDS
-
-
-def _entity_words(profiles):
-    """The name each entity goes by: base -> collection name minus the words every
-    collection starts with; sub-entity -> its own field name."""
-    bases = [words(p["name"]).split() for p in profiles if p["kind"] == "base"]
-    common = 0
-    if len(bases) > 1:
-        while all(len(b) > common + 1 and b[common] == bases[0][common] for b in bases):
-            common += 1
-    out = {}
-    for p in profiles:
-        if p["kind"] == "base":
-            out[p["name"]] = " ".join(words(p["name"]).split()[common:])
-        else:
-            out[p["name"]] = words(p["path"].split(".")[-1])
-    return out
-
-
 def _columns(profiles):
     """Every property holding identifiers (text or whole numbers), as a comparable column."""
     cols = []
@@ -142,42 +129,35 @@ def _columns(profiles):
             values = info["_values"]
             if not values or values <= {"true", "false"} or any(_DECIMAL.fullmatch(v) for v in values):
                 continue
-            refs = Counter(m.group(1) for v in values if (m := _REF.match(v)))
-            ref_type, n = refs.most_common(1)[0] if refs else (None, 0)
             cols.append({
                 "entity": p["name"], "field": field, "values": values,
                 "examples": info["examples"], "distinct": len(values),
                 "is_text": any(not _INTEGER.fullmatch(v) for v in values),
-                "ref_type": words(ref_type) if n >= REF_SHARE * len(values) else None,
             })
     return cols
 
 
+def _bare(name):
+    """'Subject_ID' -> 'subjectid': lower case, letters and digits only."""
+    return _NOT_ALNUM.sub("", (name or "").lower())
+
+
 class _Names:
-    """Semantic name scores between columns (rule 1 a-d), from one similarity matrix."""
+    """Name scores between columns (rule 1 a-b): embeddings from one similarity matrix,
+    and the direct substring match."""
 
     def __init__(self, profiles, cols):
-        self.entity = _entity_words(profiles)
-        self.holder = {p["name"]: self.entity[p["name"]] for p in profiles if p["kind"] != "base"}
-        texts = {words(c["field"]) for c in cols} | set(self.entity.values())
-        texts |= {c["ref_type"] for c in cols if c["ref_type"]}
-        texts = sorted(texts)
+        texts = sorted({words(c["field"]) for c in cols})
         self.index = {t: i for i, t in enumerate(texts)}
         self.sim = similarity_matrix(texts)
 
-    def _s(self, a, b):
-        return float(self.sim[self.index[a], self.index[b]])
-
     def score(self, s, t):
         """(best score, which rule) for A.f -> B.g."""
-        options = [(self._s(words(s["field"]), words(t["field"])), "similar_field_names")]
-        if _is_id(t["field"]):
-            target = self.entity[t["entity"]]
-            options.append((self._s(words(s["field"]), target), "field_named_after_target"))
-            if s["entity"] in self.holder:
-                options.append((self._s(self.holder[s["entity"]], target), "holder_named_after_target"))
-            if s["ref_type"]:
-                options.append((self._s(s["ref_type"], target), "values_name_target"))
+        f, g = s["field"], t["field"]
+        options = [(float(self.sim[self.index[words(f)], self.index[words(g)]]), "similar_field_names")]
+        bf, bg = _bare(f), _bare(g)
+        if bf and bg and (bf in bg or bg in bf):
+            options.append((1.0, "direct_match"))
         return max(options)
 
 
@@ -200,16 +180,22 @@ def _shared_value_index(cols):
     return shares
 
 
-def find_relationships(profiles, db_name, allow_pair, log=print):
+def find_relationships(profiles, db_name, allow_pair, log=print, crit=None):
     """
     Every associative relationship the rules support between entities A and B for
-    which allow_pair(A, B) is true. `profiles` come from profiler.profile_tree.
+    which allow_pair(A, B) is true. `profiles` come from profiler.profile_tree;
+    `crit` holds the association criteria (see criteria()).
     """
+    c = criteria(crit)
+    name_sim, min_overlap, min_key_ratio, min_distinct = (
+        c["name_sim"], c["min_overlap"], c["min_key_ratio"], c["min_distinct"])
     entities = {p["name"]: p for p in profiles}
     cols = _columns(profiles)
     names = _Names(profiles, cols)
     shares = _shared_value_index(cols)
     log(f"Comparing {len(cols)} properties of {len(profiles)} entities (names: {model_label()})")
+    log(f"Criteria: uniqueness >= {_pct(min_key_ratio)}, similarity >= {name_sim:.2f}, "
+        f"inclusion >= {_pct(min_overlap)}, inclusion alone needs >= {min_distinct} distinct text values")
 
     targets = {}
 
@@ -230,18 +216,18 @@ def find_relationships(profiles, db_name, allow_pair, log=print):
             if not allow_pair(s["entity"], t["entity"]):
                 continue
             score, _ = names.score(s, t)
-            name_ok = score >= NAME_SIM
+            name_ok = score >= name_sim
             if not name_ok and j not in shares[i]:
                 continue
             tv, uniq, coverage = target_of(t)
-            if uniq < MIN_KEY_RATIO:                     # check 1, uniqueness: B.g is not a key
+            if uniq < min_key_ratio:                     # check 1, uniqueness: B.g is not a key
                 continue
             ov = min(1.0, overlap(s["values"], tv) / coverage)   # check 3, inclusion
-            if name_ok and ov >= MIN_OVERLAP:            # similarity and inclusion
+            if name_ok and ov >= min_overlap:            # similarity and inclusion
                 strength = "strong"
             elif name_ok and ov > 0:                     # similarity only
                 strength = "weak"
-            elif ov >= MIN_OVERLAP and s["is_text"] and s["distinct"] >= MIN_DISTINCT:   # inclusion only
+            elif ov >= min_overlap and s["is_text"] and s["distinct"] >= min_distinct:   # inclusion only
                 strength = "weak"
             else:
                 continue

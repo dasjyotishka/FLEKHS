@@ -37,6 +37,11 @@ const COLORS = {
   sub: { agent: "#8e44ad", human: "#c9a0dc" },
 };
 const WEIGHT = { strong: 1, weak: 0.5 };
+// Association criteria (thresholds of the three checks). The server's defaults replace these on load;
+// the user can change them for each run of step 3 or 4 (Build_Knowledge_Harness/relations.py criteria()).
+const DEFAULT_CRITERIA = { min_key_ratio: 0.3, name_sim: 0.75, min_overlap: 0.8, min_distinct: 5 };
+const CRITERIA_KEYS = Object.keys(DEFAULT_CRITERIA);
+const pickCriteria = (r) => Object.fromEntries(CRITERIA_KEYS.map((k) => [k, r?.[k] ?? DEFAULT_CRITERIA[k]]));
 // edited by you: added by you, or its strength changed from what the agent inferred
 const isEdited = (e) => e.kind !== "containment" && (e.origin === "human" || e.human_override
   || (e.agent_strength && e.agent_strength !== e.strength));
@@ -127,7 +132,7 @@ function App() {
   const [db, setDb] = useState("");
   const [collections, setCollections] = useState([]);  // every collection in the database
   const [entities, setEntities] = useState([]);        // step 1 working list
-  const [state, setState] = useState(null);            // Agent_<db>.Inference_State
+  const [state, setState] = useState(null);            // KH_<db>.Inference_State
   const [structure, setStructure] = useState([]);      // step 2 working copy
   const [slide, setSlide] = useState(1);
   const [slideDir, setSlideDir] = useState(1);
@@ -173,7 +178,21 @@ function App() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  Object.assign(THRESHOLDS, state?.step3?.rules, state?.step4?.rules);   // what the agent actually used
+  // association criteria: the defaults (from the server), the user's choice per step (null = as in the draft),
+  // and the criteria last sent to the server per step (to tell when a draft did not use them)
+  const [defaultRules, setDefaultRules] = useState(null);
+  const defaults = useMemo(() => pickCriteria(defaultRules?.defaults || defaultRules), [defaultRules]);
+  const [criteria, setCriteria] = useState({ 3: null, 4: null });
+  const [requested, setRequested] = useState({ 3: null, 4: null });
+  useEffect(() => { api("/api/rules").then(setDefaultRules).catch(() => {}); }, []);
+  // the criteria a step's draft was inferred with (step 4 starts from step 3's choice)
+  const usedCriteria = (n) => {
+    const r = state?.[`step${n}`]?.rules || (n === 4 ? state?.step3?.rules : null);
+    return r ? pickCriteria(r) : defaults;
+  };
+  const currentCriteria = (n) => criteria[n] || usedCriteria(n);
+  THRESHOLDS[3] = pickCriteria(state?.step3?.rules);   // what the agent actually used, per step
+  THRESHOLDS[4] = pickCriteria(state?.step4?.rules);
   const step3 = useEdgeSet(state?.step3?.edges, 3);
   const step4 = useEdgeSet(state?.step4?.edges, 4);
   useEffect(() => setStructure(clone(state?.step2?.entities || [])), [state?.step2]);
@@ -188,6 +207,7 @@ function App() {
 
   const selectDb = async (name, keepPage = false) => {
     setDb(name); setJob(null); setState(null); setSlideDir(1); setExpanded(false);
+    setCriteria({ 3: null, 4: null }); setRequested({ 3: null, 4: null });
     if (!keepPage) setPage("steps");
     if (!name) return;
     const [cols, s] = await Promise.all([api(`/api/databases/${name}/entities`), api(`/api/state/${name}`)]);
@@ -200,7 +220,13 @@ function App() {
   };
 
   const startInference = async (step) => {
-    const { job_id } = await api("/api/infer", { method: "POST", body: { db_name: db, step } });
+    const sent = step >= 3 ? { ...currentCriteria(step) } : null;
+    const body = { db_name: db, step, ...(sent ? { criteria: sent } : {}) };
+    if (sent) {   // keep the user's values on screen; the new draft should carry the same ones
+      setCriteria((c) => ({ ...c, [step]: sent }));
+      setRequested((r) => ({ ...r, [step]: sent }));
+    }
+    const { job_id } = await api("/api/infer", { method: "POST", body });
     setJob({ id: job_id, step, status: "running", log: [] });
   };
   useEffect(() => {
@@ -292,6 +318,14 @@ function App() {
   const editorEdges = editor?.step === 3 ? step3.edges : step4Shown;
   const editorSet = editor?.step === 3 ? step3 : step4;
 
+  // the association criteria panel of step 3 or 4
+  const criteriaCard = (n) => html`
+    <${CriteriaCard} value=${currentCriteria(n)} used=${state?.[`step${n}`] ? usedCriteria(n) : null}
+      requested=${requested[n]} defaults=${defaults} running=${running} hasDraft=${!!state?.[`step${n}`]}
+      onChange=${(v) => setCriteria((c) => ({ ...c, [n]: v }))}
+      onReset=${() => setCriteria((c) => ({ ...c, [n]: { ...defaults } }))}
+      onApply=${() => rerun(n, pending[n])} />`;
+
   const goHome = () => {
     selectDb("");
     if (location.search) history.replaceState(null, "", location.pathname);
@@ -355,11 +389,12 @@ function App() {
 
               ${slide === 3 && html`
                 <${Step} n="3" title="Identifying associative relationships between base entities."
-                    subtitle="Validate to proceed." done=${done[3]}>
+                    subtitle="Set the association criteria, infer, review, then validate to proceed." done=${done[3]}>
+                  <${AssociativeRulesCard} step=${3} rules=${state?.step3?.rules || defaultRules} />
+                  ${criteriaCard(3)}
                   <${InferCard} has=${!!state?.step3} job=${job} step=${3}
                     label="Infer associative relationships between base entities" onInfer=${startInference} />
                   ${state?.step3 && structure.length > 0 && html`
-                    <${AssociativeRulesCard} step=${3} rules=${state.step3.rules} />
                     ${baseNodes.length < 2 ? html`
                       <div className="card small muted">There is only one base entity, so there is nothing to relate in this step.</div>` : html`
                       <${RelationshipsView} title="Adjacency matrix: base entities" nodes=${baseNodes} edges=${step3.edges}
@@ -372,10 +407,11 @@ function App() {
               ${slide === 4 && html`
                 <${Step} n="4" title="Identifying associative relationships involving sub-entities."
                     subtitle="Validate to finish." done=${done[4]}>
+                  <${AssociativeRulesCard} step=${4} rules=${state?.step4?.rules || defaultRules} />
+                  ${criteriaCard(4)}
                   <${InferCard} has=${!!state?.step4} job=${job} step=${4}
                     label="Infer associative relationships involving sub-entities" onInfer=${startInference} />
                   ${state?.step4 && structure.length > 0 && html`
-                    <${AssociativeRulesCard} step=${4} rules=${state.step4.rules} />
                     ${allNodes.length === baseNodes.length ? html`
                       <div className="card small muted">No sub-entities were kept in step 2, so there is nothing to relate in this step.</div>` : html`
                       <${RelationshipsView} title="Adjacency matrix: all entities" nodes=${allNodes} edges=${step4Shown}
@@ -561,49 +597,126 @@ function StructureRulesCard() {
     </details>`;
 }
 
+// The thresholds of the three checks, set by the user before inferring (steps 3 and 4).
+const CRITERIA_FIELDS = [
+  { k: "min_key_ratio", name: "Uniqueness", help: html`Share of distinct values <i>g</i> must have, so that it identifies the records of B.`,
+    step: 0.05, fmt: (v) => pct(v) },
+  { k: "name_sim", name: "Similarity", help: html`How close the names of <i>f</i> and <i>g</i> must be (a direct match always scores 1).`,
+    step: 0.01, fmt: (v) => v.toFixed(2) },
+  { k: "min_overlap", name: "Inclusion", help: html`Share of the values of <i>f</i> that must also appear in <i>g</i>.`,
+    step: 0.05, fmt: (v) => pct(v) },
+];
+const sameCriteria = (a, b) => CRITERIA_KEYS.every((k) => Math.abs(a[k] - b[k]) < 1e-9);
+
+function CriteriaCard({ value, used, requested, defaults, running, hasDraft, onChange, onReset, onApply }) {
+  const changed = hasDraft && used && !sameCriteria(value, used);
+  // applied, yet the draft was inferred with other values: the server did not use them
+  const ignored = changed && !running && requested && sameCriteria(value, requested);
+  const status = running ? "Inferring with these criteria…"
+    : !hasDraft ? "The first inference below uses these criteria."
+    : ignored ? "The new draft was not inferred with these criteria. Restart FLEKH (python app.py) so the server can apply them, then click Apply again."
+    : changed ? "Changed. Apply to infer a new draft, then validate it to update the stored pseudo-graph."
+    : "The current draft was inferred with these criteria.";
+  return html`
+    <div className="card criteria">
+      <div className="card-head">
+        <h2>Association criteria</h2>
+        <span className="muted small">Minimum scores for the three checks</span>
+      </div>
+      <p className="criteria-def">
+        A candidate association <code>A.f → B.g</code> links two entities A and B, like a foreign key.${" "}<i>f</i> is a property of A whose values may point to records of B, and <i>g</i> is the property of B
+        they would point to, such as <code>specimen.subject_id → subject.subject_id</code>.</p>
+      <div className="criteria-grid">
+        ${CRITERIA_FIELDS.map((f, i) => {
+          const off = Math.abs(value[f.k] - defaults[f.k]) > 1e-9;
+          return html`
+            <div key=${f.k} className="criterion">
+              <div className="criterion-top">
+                <span className="criterion-name"><span className="criterion-num">${i + 1}</span>${f.name}</span>
+                <span className="criterion-val">≥ ${f.fmt(value[f.k])}</span>
+              </div>
+              <input type="range" min="0" max="1" step=${f.step} value=${value[f.k]} disabled=${running}
+                aria-label=${`${f.name} threshold`}
+                onInput=${(e) => onChange({ ...value, [f.k]: Number(e.target.value) })} />
+              <p className="criterion-help">${f.help}</p>
+              <p className=${`criterion-default ${off ? "changed" : ""}`}>
+                Default ${f.fmt(defaults[f.k])}${off && html` · <button className="link-btn" disabled=${running}
+                  onClick=${() => onChange({ ...value, [f.k]: defaults[f.k] })}>restore</button>`}</p>
+            </div>`;
+        })}
+      </div>
+      <label className="criteria-extra">
+        Inclusion alone (without similar names) needs at least
+        <input type="number" min="1" step="1" value=${value.min_distinct} disabled=${running}
+          onInput=${(e) => onChange({ ...value, min_distinct: Math.max(1, Math.round(Number(e.target.value) || 1)) })} />
+        distinct text values
+        <span className="muted"> · default ${defaults.min_distinct}</span>
+      </label>
+      <div className="row criteria-actions">
+        <button disabled=${running || sameCriteria(value, defaults)} onClick=${onReset}>Reset to defaults</button>
+        ${hasDraft && html`<button className="primary" disabled=${running || !changed} onClick=${onApply}>Apply and re-infer</button>`}
+        <span className=${`small ${ignored ? "criteria-warn" : changed ? "criteria-changed" : "muted"}`}>${status}</span>
+      </div>
+    </div>`;
+}
+
+// How the three checks are measured and combined. The thresholds themselves are in the criteria panel.
 function AssociativeRulesCard({ step, rules }) {
-  const r = { name_sim: 0.75, min_overlap: 0.8, min_key_ratio: 0.3, min_distinct: 5, weak_weight: 0.5, ...rules };
+  const r = { weak_weight: 0.5, sample_size: 2000, target_sample: 50000, model: "a local embedding model", ...rules };
   const colour = step === 3 ? "blue" : "violet";
+  const n = (v) => Number(v).toLocaleString();
   return html`
     <details className="card rules">
       <summary>How relationships are found</summary>
       <div className="rules-intro">
-        <p>A relationship <code>A.f → B.g</code> means the values in property <i>f</i> of A point to records of B
-          through property <i>g</i>, like a foreign key. ${step === 3
-            ? "This step compares the base entities with each other. "
-            : "This step compares every pair that involves a sub-entity, to look for associations (containments are automatically detected so they are excluded) "}
-          FLEKH makes three checks:</p>
+        <p>${step === 3
+          ? "This step compares the properties of every pair of base entities."
+          : html`This step compares every pair of entities that involves a sub-entity. An entity and the sub-entities
+              it contains are already joined by containment, so they are not compared, and pairs of base entities
+              were handled in step 3.`}${" "}Only properties holding text or whole numbers are compared: decimals are measurements and true / false
+          values are flags, so they never point to a record.</p>
       </div>
       <div className="rules-grid rules-checks">
         <div>
           <h3>1 · Uniqueness</h3>
-          <p><i>g</i> must identify the records of B: at least ${pct(r.min_key_ratio)} of its values are different.</p>
+          <p>Measured on a sample of up to ${n(r.target_sample)} records of B. The number of distinct values seen
+            is corrected for the sample size, so a large collection costs no more than a small one.</p>
         </div>
         <div>
           <h3>2 · Similarity</h3>
-          <p>The property names are semantically similar (score ≥ ${r.name_sim}). Example: <code>subject_id</code> ~ <code>ID_Subject</code></p>
+          <p>Only the names of <i>f</i> and <i>g</i> are compared, never record values. The better of two scores counts:</p>
+          <ul>
+            <li><b>Meaning</b>: ${r.model}, running locally, scores how close the names are,
+              e.g. <code>subject_id</code> ~ <code>ID_Subject</code></li>
+            <li><b>Direct match</b> (score 1): one name contains the other once both are lower-cased and stripped of
+              every character other than letters and digits, e.g. <code>Subject</code> and <code>subject_id</code></li>
+          </ul>
         </div>
         <div>
           <h3>3 · Inclusion</h3>
-          <p>At least ${pct(r.min_overlap)} of the values of <i>f</i> are found in <i>g</i>.</p>
+          <p>Values of <i>f</i> from ${n(r.sample_size)} sampled documents of A are looked up in <i>g</i>. A compound
+            value counts when its identifying part is found, so <code>"Patient/123"</code> and <code>"urn:uuid:123"</code>
+            match <code>123</code>.</p>
         </div>
       </div>
       <div className="rules-grid">
         <div>
           <h3>The result</h3>
-          <p>Check 1 must pass. Then:</p>
+          <p>Uniqueness must always pass. Then:</p>
           <ul>
-            <li><span className=${`line-swatch ${colour}`}></span> <b>Strong (1)</b>: Check 2 and Check 3 pass.</li>
-            <li><span className=${`line-swatch dotted ${colour}`}></span> <b>Weak (${r.weak_weight})</b>: only one of the last two checks passes.</li>
-            <li>Non associated: No checks pass.</li>
+            <li><span className=${`line-swatch ${colour}`}></span> <b>Strong (1)</b>: Similarity and Inclusion pass.</li>
+            <li><span className=${`line-swatch dotted ${colour}`}></span> <b>Weak (${r.weak_weight})</b>: only one of them passes.
+              Inclusion alone counts only for text values, since small numbers coincide by chance.</li>
+            <li><b>None</b>: neither passes.</li>
           </ul>
-          <p className="muted">Note: Only properties that contain text or whole numbers are compared for guessing associations. Inclusion alone needs text values with at least ${r.min_distinct} different ones, since small numbers match by chance.</p>
+          <p className="muted">To keep the result readable, a pair of properties keeps only its strongest association, and
+            two properties that both point to the same key are not linked to each other.</p>
         </div>
         <div>
           <h3>Your edits</h3>
           <p>Click a cell in the matrix, or use the list, to set an association to Strong, Weak or Off, or to add your own.
             ${step === 4 ? " Containment (orange) and step 3 (blue) are shown for context and can't be changed here." : ""}</p>
-          <p className="muted">A pair of properties only gets the strongest association, when multiple are selected by the user.</p>
+          <p className="muted">For an association you add, Uniqueness and Inclusion are measured when you validate.</p>
         </div>
       </div>
     </details>`;
@@ -938,13 +1051,16 @@ function Legend({ kinds, matrix, editable }) {
 
 // The three checks of an associative relationship, in order, with the thresholds the agent used
 // (kept in sync with the stored rules by App).
-const THRESHOLDS = { min_key_ratio: 0.3, name_sim: 0.75, min_overlap: 0.8 };
-const checkScores = (e) => [
-  { name: "Uniqueness", value: e.target_key_ratio, text: pct(e.target_key_ratio), min: THRESHOLDS.min_key_ratio },
-  { name: "Similarity", value: e.name_similarity, text: e.name_similarity == null ? "–" : e.name_similarity.toFixed(2),
-    min: THRESHOLDS.name_sim },
-  { name: "Inclusion", value: e.overlap, text: pct(e.overlap), min: THRESHOLDS.min_overlap },
-];
+const THRESHOLDS = { 3: { ...DEFAULT_CRITERIA }, 4: { ...DEFAULT_CRITERIA } };
+const checkScores = (e) => {
+  const t = THRESHOLDS[e.step] || DEFAULT_CRITERIA;
+  return [
+    { name: "Uniqueness", value: e.target_key_ratio, text: pct(e.target_key_ratio), min: t.min_key_ratio },
+    { name: "Similarity", value: e.name_similarity, text: e.name_similarity == null ? "–" : e.name_similarity.toFixed(2),
+      min: t.name_sim },
+    { name: "Inclusion", value: e.overlap, text: pct(e.overlap), min: t.min_overlap },
+  ];
+};
 
 function Evidence({ e, compact }) {
   if (e.kind === "containment") return null;
@@ -1238,7 +1354,6 @@ function Landing({ dbs, error, onSelect }) {
   }, [dbs]);
   return html`
     <main className="landing">
-      <div className="landing-glow"></div>
       <section className="hero">
         <img className="hero-logo" src="/images/flekh_logo.png" alt="FLEKH" />
         <p className="hero-tagline">${TAGLINE}</p>
@@ -1258,7 +1373,7 @@ function Landing({ dbs, error, onSelect }) {
         <div className="intro-row">
           <span className="intro-label">Built for</span>
           ${["Knowledge harnesses for AI agents", "Visualization & relationship discovery", "Machine learning experiments"]
-            .map((t) => html`<span key=${t} className="chip chip-gold">${t}</span>`)}
+            .map((t) => html`<span key=${t} className="chip">${t}</span>`)}
         </div>
       </section>
 

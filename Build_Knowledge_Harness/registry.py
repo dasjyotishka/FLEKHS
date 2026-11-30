@@ -1,8 +1,8 @@
 """
 Storage of the Relationship Pseudo-Graph of an analysed database.
 
-Each analysed database <name> gets a companion database "Agent_<name>" (the app hides
-every database starting with "Agent") with two collections:
+Each analysed database <name> gets a companion database "KH_<name>" (knowledge harness; the app hides
+every database starting with "KH_") with two collections:
 
 Inference_State   ONE document: the working state behind the review UI.
     step1   {entities: [{name, count}], source}             base entities
@@ -11,6 +11,8 @@ Inference_State   ONE document: the working state behind the review UI.
                       depth, count, active, properties: [{name, types, examples, active, ...}]}
     step3   {edges: [...], rules, source}                   associative, base <-> base
     step4   {edges: [...], rules, source}                   associative, involving sub-entities
+            rules = the association criteria the draft was inferred with (set by the user in the UI),
+                    plus their defaults (relations.rules)
     matrix  {entities: [...], values: [[...]]}              adjacency matrix of the validated graph
     source is "agent" (a draft to review) or "human" (validated by the user).
 
@@ -37,7 +39,7 @@ from .mongo import client
 from .pipeline import active_entities
 from .relations import STRENGTH_WEIGHT, verify_edge
 
-AGENT_DB_PREFIX = "Agent"
+KH_DB_PREFIX = "KH_"
 GRAPH_COLLECTION = "Adjacency_List"
 STATE_COLLECTION = "Inference_State"
 SUB_ENTITY_KIND = {"object": "nested key-value pairs", "array": "a list of key-value objects",
@@ -47,8 +49,8 @@ VERSION = 2               # states written by the earlier 4-step design keep onl
 
 
 def agent_db_name(db_name):
-    """CMIPD -> Agent_CMIPD, Ct-DNA-Database -> Agent_Ct_DNA_Database."""
-    return f"{AGENT_DB_PREFIX}_{re.sub(r'[^A-Za-z0-9_]', '_', db_name)}"
+    """CMIPD -> KH_CMIPD, Ct-DNA-Database -> KH_Ct_DNA_Database."""
+    return f"{KH_DB_PREFIX}{re.sub(r'[^A-Za-z0-9_]', '_', db_name)}"
 
 
 def _state(db_name):
