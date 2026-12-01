@@ -28,6 +28,7 @@ dist/
 #Others
 ICDE_2027/
 Images/
+others/
 
 # Logs
 *.log

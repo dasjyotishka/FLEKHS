@@ -306,6 +306,23 @@ function App() {
              associative: rels.filter((e) => e.kind !== "containment").length, rels: rels.length };
   }, [containment, step3.edges, step4.edges, kept, allNodes, baseNodes]);
 
+  // what the user keeps (selected) and drops (deselected) on each step page, live as they edit
+  const selection = useMemo(() => {
+    const bases = structure.filter((e) => e.depth === 0).length;
+    const subsAll = structure.length - bases;
+    const subsKept = [...kept.values()].filter((e) => e.depth > 0).length;
+    const propsAll = structure.reduce((n, e) => n + e.properties.length, 0);
+    const propsKept = [...kept.values()].reduce((n, e) => n + e.properties.length, 0);
+    const assoc = (edges) => { const on = edges.filter((e) => e.active).length; return [on, edges.length - on]; };
+    const available = collections.filter((c) => c.count > 0);
+    return {
+      1: [["Base entities", entities.length, available.filter((c) => !entities.some((e) => e.name === c.name)).length]],
+      2: [["Sub-entities", subsKept, subsAll - subsKept], ["Properties", propsKept, propsAll - propsKept]],
+      3: [["Base associations", ...assoc(step3.edges)]],
+      4: [["Sub associations", ...assoc(step4.edges)]],
+    };
+  }, [structure, kept, entities, collections, step3.edges, step4.edges]);
+
   useEffect(() => {
     if (!expanded) return;
     const onKey = (e) => { if (e.key === "Escape") setExpanded(false); };
@@ -366,6 +383,7 @@ function App() {
             <div key=${slide} className=${`slide ${slideDir > 0 ? "from-right" : "from-left"}`}>
               ${slide === 1 && html`
                 <${Step} n="1" title="Identifying base entities." subtitle="Every collection is a base entity. Validate to proceed." done=${done[1]}>
+                  <${SelectionSummary} rows=${selection[1]} />
                   <${EntitiesCard} entities=${entities} collections=${collections} valid=${done[1]}
                     onChange=${setEntities} onValidate=${saveStep1}
                     onReset=${() => setEntities(state?.step1?.entities || collections.filter((c) => c.count > 0))} />
@@ -377,6 +395,7 @@ function App() {
                   <${InferCard} has=${!!state?.step2} job=${job} step=${2}
                     label="Infer sub-entities, properties and containment" onInfer=${startInference} />
                   ${state?.step2 && structure.length > 0 && html`
+                    <${SelectionSummary} rows=${selection[2]} />
                     <${StructureRulesCard} />
                     <${StructureTree} entities=${structure} setEntities=${setStructure} />
                     ${containmentNodes.length ? html`
@@ -395,6 +414,7 @@ function App() {
                   <${InferCard} has=${!!state?.step3} job=${job} step=${3}
                     label="Infer associative relationships between base entities" onInfer=${startInference} />
                   ${state?.step3 && structure.length > 0 && html`
+                    <${SelectionSummary} rows=${selection[3]} />
                     ${baseNodes.length < 2 ? html`
                       <div className="card small muted">There is only one base entity, so there is nothing to relate in this step.</div>` : html`
                       <${RelationshipsView} title="Adjacency matrix: base entities" nodes=${baseNodes} edges=${step3.edges}
@@ -412,6 +432,7 @@ function App() {
                   <${InferCard} has=${!!state?.step4} job=${job} step=${4}
                     label="Infer associative relationships involving sub-entities" onInfer=${startInference} />
                   ${state?.step4 && structure.length > 0 && html`
+                    <${SelectionSummary} rows=${selection[4]} />
                     ${allNodes.length === baseNodes.length ? html`
                       <div className="card small muted">No sub-entities were kept in step 2, so there is nothing to relate in this step.</div>` : html`
                       <${RelationshipsView} title="Adjacency matrix: all entities" nodes=${allNodes} edges=${step4Shown}
@@ -496,6 +517,19 @@ function FinishCard({ db, stats, onShow }) {
         </div>
       </div>
       <button className="finish-btn" onClick=${onShow}>Show final Pseudo-Graph →</button>
+    </div>`;
+}
+
+// How many items of each kind the step keeps (selected) and drops (deselected).
+function SelectionSummary({ rows }) {
+  return html`
+    <div className="card sel-summary">
+      ${rows.map(([label, on, off]) => html`
+        <div key=${label} className="sel-item">
+          <span className="sel-label">${label}</span>
+          <span className="sel-on" title="Selected: kept in the knowledge harness"><b>${on.toLocaleString()}</b> selected</span>
+          <span className=${`sel-off ${off ? "" : "none"}`} title="Deselected: left out of the knowledge harness"><b>${off.toLocaleString()}</b> deselected</span>
+        </div>`)}
     </div>`;
 }
 
@@ -653,7 +687,8 @@ function CriteriaCard({ value, used, requested, defaults, running, hasDraft, onC
         <span className="muted"> · default ${defaults.min_distinct}</span>
       </label>
       <div className="row criteria-actions">
-        <button disabled=${running || sameCriteria(value, defaults)} onClick=${onReset}>Reset to defaults</button>
+        <button disabled=${running} onClick=${onReset}
+          title=${sameCriteria(value, defaults) ? "The criteria are already at their defaults" : "Set every criterion back to its default"}>Reset to defaults</button>
         ${hasDraft && html`<button className="primary" disabled=${running || !changed} onClick=${onApply}>Apply and re-infer</button>`}
         <span className=${`small ${ignored ? "criteria-warn" : changed ? "criteria-changed" : "muted"}`}>${status}</span>
       </div>
