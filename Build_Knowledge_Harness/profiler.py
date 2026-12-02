@@ -11,12 +11,21 @@ When the objects of a field use more than MAX_KEYS different keys, the keys are 
 (gene names, dates, ...), not field names. Such a sub-entity is kept whole, of kind "map",
 and not split further.
 """
+import math
+
 from .mongo import client
 
-SAMPLE_SIZE = 2000          # documents sampled per base entity
+# Every collection is sampled the same way, for the profile (A.f) and for a target property (B.g):
+# min(SAMPLE_SHARE of its documents, SAMPLE_MAX documents), and at least one document.
+SAMPLE_SHARE = 0.10
+SAMPLE_MAX = 5_000
 MAX_DEPTH = 8               # deeper nesting stays inside the deepest sub-entity
 MAX_KEYS = 50               # more different keys than this: the object is a map (keys are data)
-TARGET_SAMPLE = 50_000      # documents sampled to check a target property B.g (uniqueness, inclusion)
+
+
+def sample_size(count, share=SAMPLE_SHARE, maximum=SAMPLE_MAX):
+    """Documents to sample from a collection of `count` documents: a share of it, at most `maximum`."""
+    return min(count, max(1, min(math.ceil(share * count), maximum)))
 
 
 def _type_name(value):
@@ -42,11 +51,14 @@ def normalize(value):
     return str(value).strip().lower()
 
 
-def profile_tree(db_name, collection):
-    """The base entity `collection` and all its sub-entities, parents before children."""
+def profile_tree(db_name, collection, share=SAMPLE_SHARE, maximum=SAMPLE_MAX):
+    """The base entity `collection` and all its sub-entities, parents before children,
+    from a random sample of sample_size(count, share, maximum) documents."""
     coll = client[db_name][collection]
     count = coll.estimated_document_count()
-    docs = list(coll.aggregate([{"$sample": {"size": SAMPLE_SIZE}}, {"$project": {"_id": 0}}]))
+    size = sample_size(count, share, maximum)
+    head = [{"$sample": {"size": size}}] if size < count else []
+    docs = list(coll.aggregate(head + [{"$project": {"_id": 0}}], allowDiskUse=True))
     out = []
     _walk(out, docs, name=collection, base=collection, parent=None, path="",
           kind="base", depth=0, count=count)
@@ -100,25 +112,39 @@ def _walk(out, records, name, base, parent, path, kind, depth, count):
             }
 
 
-def sample_values(db_name, base, path, field, size=TARGET_SAMPLE):
+def sample_values_many(db_name, base, specs, share=SAMPLE_SHARE, maximum=SAMPLE_MAX):
     """
-    (distinct normalized values, number of records) of property `field` of the entity at `path`
-    inside collection `base`, from a random sample of `size` documents (the whole collection
-    when it is smaller). Records = records of the entity in the sample, with or without the field.
+    For each (path, field) in `specs`: (distinct normalized values, number of records) of property
+    `field` of the entity at `path` inside collection `base`, all from ONE random sample of
+    sample_size(count, share, maximum) documents (the whole collection when it is smaller).
+    Records = records of the entity in the sample, with or without the field.
     $unwind on every level opens lists of sub-entities; on a plain object it is a no-op.
     """
-    full = f"{path}.{field}" if path else field
-    parts = full.split(".")
-    pipeline = [{"$sample": {"size": size}}]
-    pipeline += [{"$unwind": "$" + ".".join(parts[:i])} for i in range(1, len(parts))]       # the entity's records
-    pipeline += [{"$unwind": {"path": "$" + full, "preserveNullAndEmptyArrays": True}},     # list values
-                 {"$group": {"_id": "$" + full, "n": {"$sum": 1}}}]
+    count = client[db_name][base].estimated_document_count()
+    size = sample_size(count, share, maximum)
+    facets = {}
+    for i, (path, field) in enumerate(specs):
+        full = f"{path}.{field}" if path else field
+        parts = full.split(".")
+        facets[f"f{i}"] = ([{"$unwind": "$" + ".".join(parts[:k])} for k in range(1, len(parts))]   # records
+                           + [{"$unwind": {"path": "$" + full, "preserveNullAndEmptyArrays": True}},  # list values
+                              {"$group": {"_id": "$" + full, "n": {"$sum": 1}}}])
+    head = [{"$sample": {"size": size}}] if size < count else []
     try:
-        rows = list(client[db_name][base].aggregate(pipeline, allowDiskUse=True))
+        out = next(client[db_name][base].aggregate(head + [{"$facet": facets}], allowDiskUse=True))
     except Exception:       # a field name MongoDB cannot address (e.g. containing "$")
-        return set(), 0
-    values = {normalize(r["_id"]) for r in rows if r["_id"] is not None and not isinstance(r["_id"], dict)}
-    return values, sum(r["n"] for r in rows)
+        return [(set(), 0) for _ in specs]
+    result = []
+    for i in range(len(specs)):
+        rows = out[f"f{i}"]
+        values = {normalize(r["_id"]) for r in rows if r["_id"] is not None and not isinstance(r["_id"], dict)}
+        result.append((values, sum(r["n"] for r in rows)))
+    return result
+
+
+def sample_values(db_name, base, path, field, share=SAMPLE_SHARE, maximum=SAMPLE_MAX):
+    """(distinct normalized values, number of records) of one property, from a sample of its collection."""
+    return sample_values_many(db_name, base, [(path, field)], share, maximum)[0]
 
 
 def public(node):

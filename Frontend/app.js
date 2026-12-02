@@ -14,11 +14,13 @@ const api = async (path, opts = {}) => {
 };
 
 // The four discovery steps; each one adds to the Relationship Pseudo-Graph (the conceptual model).
+// Step 5 uses the validated knowledge base: explore the data through it, and export it.
 const STEPS = [
   { n: 1, label: "Base Entities" },
   { n: 2, label: "Sub-entities & Containment" },
   { n: 3, label: "Base Associations" },
   { n: 4, label: "Sub-entity Associations" },
+  { n: 5, label: "Explore" },
 ];
 
 // Three kinds of relationship, one colour each (matrix cells, graph lines, badges):
@@ -39,7 +41,8 @@ const COLORS = {
 const WEIGHT = { strong: 1, weak: 0.5 };
 // Association criteria (thresholds of the three checks). The server's defaults replace these on load;
 // the user can change them for each run of step 3 or 4 (Build_Knowledge_Harness/relations.py criteria()).
-const DEFAULT_CRITERIA = { min_key_ratio: 0.3, name_sim: 0.75, min_overlap: 0.8, min_distinct: 5 };
+const DEFAULT_CRITERIA = { min_key_ratio: 0.3, name_sim: 0.75, min_overlap: 0.8, min_distinct: 5,
+                           sample_share: 0.1, sample_max: 5000 };
 const CRITERIA_KEYS = Object.keys(DEFAULT_CRITERIA);
 const pickCriteria = (r) => Object.fromEntries(CRITERIA_KEYS.map((k) => [k, r?.[k] ?? DEFAULT_CRITERIA[k]]));
 // edited by you: added by you, or its strength changed from what the agent inferred
@@ -132,13 +135,14 @@ function App() {
   const [db, setDb] = useState("");
   const [collections, setCollections] = useState([]);  // every collection in the database
   const [entities, setEntities] = useState([]);        // step 1 working list
-  const [state, setState] = useState(null);            // KH_<db>.Inference_State
+  const [state, setState] = useState(null);            // KB_<db>.Inference_State
   const [structure, setStructure] = useState([]);      // step 2 working copy
   const [slide, setSlide] = useState(1);
   const [slideDir, setSlideDir] = useState(1);
   const [job, setJob] = useState(null);                // {id, step, status, log, error}
   const [editor, setEditor] = useState(null);          // {step, source, target}
   const [expanded, setExpanded] = useState(false);
+  const [highlight, setHighlight] = useState(null);    // step 5: entities on the explored path
   // width of the graph column in px, set by dragging the splitter (null = default proportions); remembered
   const [graphWidth, setGraphWidthState] = useState(() => Number(localStorage.getItem("flekh.graphWidth")) || null);
   const setGraphWidth = (w) => {
@@ -260,8 +264,9 @@ function App() {
     4: step4.pendingIds.size,
   };
   const done = Object.fromEntries([1, 2, 3, 4].map((n) => [n, validatedIn(state, n) && !pending[n]]));
-  const unlocked = Object.fromEntries([1, 2, 3, 4].map((n) => [n, [1, 2, 3, 4].slice(0, n - 1).every((k) => done[k])]));
   const allDone = done[1] && done[2] && done[3] && done[4];
+  done[5] = allDone;                                   // step 5 has nothing to validate
+  const unlocked = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, [1, 2, 3, 4].slice(0, n - 1).every((k) => done[k])]));
   const goTo = (n) => {
     if (!unlocked[n] || n === slide) return;
     setSlideDir(n > slide ? 1 : -1);
@@ -269,7 +274,7 @@ function App() {
     window.scrollTo({ top: 0 });
   };
   useEffect(() => {    // the open step got locked (e.g. step 1 changed): go back to the last open one
-    if (db && !unlocked[slide]) { setSlideDir(-1); setSlide([4, 3, 2, 1].find((n) => unlocked[n])); }
+    if (db && !unlocked[slide]) { setSlideDir(-1); setSlide([5, 4, 3, 2, 1].find((n) => unlocked[n])); }
   }, [db, unlocked[slide]]);
 
   // ---- entities and relationships shown by the matrices and the graph
@@ -287,7 +292,7 @@ function App() {
 
   // the graph grows with the steps: what the open step (or the conceptual model page: all of it) has reached.
   // Memoized, so it is only laid out again when its content changes.
-  const graphStep = page === "model" && allDone ? 4 : slide;
+  const graphStep = page === "model" && allDone ? 4 : Math.min(slide, 4);
   const hasStep2 = !!state?.step2;
   const shownGraph = useMemo(() => {
     if (graphStep < 2 || !hasStep2) {
@@ -415,6 +420,7 @@ function App() {
                     label="Infer associative relationships between base entities" onInfer=${startInference} />
                   ${state?.step3 && structure.length > 0 && html`
                     <${SelectionSummary} rows=${selection[3]} />
+                    <${ReviewQueue} edges=${step3.edges} pendingIds=${step3.pendingIds} onSetLevel=${step3.setLevel} />
                     ${baseNodes.length < 2 ? html`
                       <div className="card small muted">There is only one base entity, so there is nothing to relate in this step.</div>` : html`
                       <${RelationshipsView} title="Adjacency matrix: base entities" nodes=${baseNodes} edges=${step3.edges}
@@ -433,6 +439,7 @@ function App() {
                     label="Infer associative relationships involving sub-entities" onInfer=${startInference} />
                   ${state?.step4 && structure.length > 0 && html`
                     <${SelectionSummary} rows=${selection[4]} />
+                    <${ReviewQueue} edges=${step4.edges} pendingIds=${step4.pendingIds} onSetLevel=${step4.setLevel} />
                     ${allNodes.length === baseNodes.length ? html`
                       <div className="card small muted">No sub-entities were kept in step 2, so there is nothing to relate in this step.</div>` : html`
                       <${RelationshipsView} title="Adjacency matrix: all entities" nodes=${allNodes} edges=${step4Shown}
@@ -445,15 +452,21 @@ function App() {
               ${slide === 4 && allDone && html`
                 <${FinishCard} db=${db} stats=${finalStats} onShow=${() => setPage("model")} />`}
 
+              ${slide === 5 && html`
+                <${Step} n="5" title="Using the knowledge base."
+                    subtitle="Name the attributes you need in plain words. FLEKHS finds them in the validated pseudo-graph, connects them and extracts the data, without an LLM." done=${false}>
+                  <${ExploreCard} db=${db} onPath=${setHighlight} />
+                </${Step}>`}
+
               <div className="slide-nav">
                 ${slide > 1 && html`
                   <button className="nav-back" onClick=${() => goTo(slide - 1)}>Previous</button>`}
                 <div style=${{ flex: 1 }}></div>
-                ${!done[slide] && html`<span className="small muted">Validate step ${slide} to continue.</span>`}
-                ${slide < 4 ? html`
-                  <button className="primary agent-btn" disabled=${!done[slide]} onClick=${() => goTo(slide + 1)}>Next</button>` : !allDone && html`
-                  <button className="primary agent-btn" disabled=${true}
-                    title="Validate step 4 to see the final Pseudo-Graph">Show final Pseudo-Graph</button>`}
+                ${slide < 5 && !done[slide] && html`<span className="small muted">Validate step ${slide} to continue.</span>`}
+                ${slide < 5 && html`
+                  <button className="primary agent-btn" disabled=${!done[slide]} onClick=${() => goTo(slide + 1)}
+                    title=${slide === 4 ? "Explore the data through the validated knowledge base" : ""}>
+                    ${slide === 4 ? "Explore" : "Next"}</button>`}
               </div>
             </div>
           </div>
@@ -465,7 +478,7 @@ function App() {
           <aside className="graph-col">
             ${shownGraph.nodes.length ? html`
               <${GraphCard} title="Relationship Pseudo-Graph" nodes=${shownGraph.nodes} edges=${shownGraph.edges}
-                onExpand=${() => setExpanded(true)} />` : html`
+                highlight=${slide === 5 ? highlight : null} onExpand=${() => setExpanded(true)} />` : html`
               <div className="card muted small graph-placeholder">Select at least one entity in step 1. The Relationship
                 Pseudo-Graph shows your entities here and grows with every step.</div>`}
           </aside>
@@ -473,7 +486,7 @@ function App() {
       </div>`}
 
     ${expanded && db && html`<${ExpandedGraph} db=${db} nodes=${shownGraph.nodes} edges=${shownGraph.edges}
-        stage=${`Step ${slide} of 4 · ${STEPS[slide - 1].label}`}
+        stage=${`Step ${slide} of 5 · ${STEPS[slide - 1].label}`}
         onMinimize=${() => setExpanded(false)} />`}
 
     ${editor && html`<${PairEditor} ...${editor} edges=${editorEdges} pendingIds=${editorSet.pendingIds}
@@ -511,12 +524,122 @@ function FinishCard({ db, stats, onShow }) {
     <div className="finish-card">
       <div className="finish-text">
         <div className="finish-kicker">All four steps validated</div>
-        <h2>The knowledge harness for <span>${db}</span> is ready</h2>
+        <h2>The knowledge base for <span>${db}</span> is ready</h2>
         <div className="finish-stats">
           ${items.map(([n, label]) => html`<div key=${label}><b>${n.toLocaleString()}</b><span>${label}</span></div>`)}
         </div>
       </div>
-      <button className="finish-btn" onClick=${onShow}>Show final Pseudo-Graph →</button>
+      <div className="finish-actions">
+        <button className="finish-btn" onClick=${onShow}>Show final Pseudo-Graph →</button>
+        <a className="finish-dl" href=${`/api/export/${encodeURIComponent(db)}?format=csv`} download
+          title="Adjacency matrix of the pseudo-graph: weight of the strongest relationship from each row entity to each column entity">↓ Adjacency matrix</a>
+        <a className="finish-dl" href=${`/api/export/${encodeURIComponent(db)}?format=json`} download
+          title="Pseudo-graph as an adjacency list (JSON), with the evidence of every relationship and the provenance of every decision">↓ Adjacency list</a>
+        <a className="finish-dl" href=${`/api/export/${encodeURIComponent(db)}?format=md`} download
+          title="Every entity, its properties and its relationships, in plain text (Markdown)">↓ Data dictionary</a>
+      </div>
+    </div>`;
+}
+
+// ---- step 5: using the validated knowledge base ------------------------------------
+
+const cellText = (v) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+
+// Attributes (what to retrieve) and conditions (how to filter), in plain words. FLEKHS matches them
+// to the pseudo-graph, connects them through the validated relationships, compiles a read-only
+// MongoDB pipeline and shows the rows.
+function ExploreCard({ db, onPath }) {
+  const [terms, setTerms] = useState("");
+  const [filters, setFilters] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [res, setRes] = useState(null);
+  useEffect(() => { setTerms(""); setFilters(""); setRes(null); onPath(null); }, [db]);
+  const body = (extra = {}) => ({ db_name: db, terms: terms.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean),
+    filters: filters.split("\n").map((t) => t.trim()).filter(Boolean), ...extra });
+  const run = async () => {
+    setBusy(true); setError(null);
+    try {
+      const r = await api("/api/explore", { method: "POST", body: body() });
+      setRes(r);
+      const ents = new Set([r.tree?.root, ...(r.tree?.edges || []).flatMap((e) => [e.source, e.target]),
+                            ...r.matches.filter((m) => m.matched).map((m) => m.entity)].filter(Boolean));
+      onPath([...ents]);
+    } catch (e) { setError(e.message.replace(/^\d+ /, "")); setRes(null); onPath(null); }
+    setBusy(false);
+  };
+  // The download reads every document, without a time limit, as a background job on the server.
+  const [saving, setSaving] = useState(false);
+  const downloadJson = async () => {
+    setSaving(true); setError(null);
+    try {
+      const { job_id } = await api("/api/explore/download", { method: "POST", body: body() });
+      for (;;) {
+        await new Promise((ok) => setTimeout(ok, 1000));
+        const j = await api(`/api/jobs/${job_id}`);
+        if (j.status === "failed") throw new Error(j.error || "The download failed");
+        if (j.status === "done") break;
+      }
+      const a = document.createElement("a");
+      a.href = `/api/explore/download/${job_id}?name=${encodeURIComponent(db)}`;
+      a.download = `${db}_explore.json`;
+      a.click();
+    } catch (e) { setError(e.message.replace(/^\d+ /, "")); }
+    setSaving(false);
+  };
+  const joins = (res?.tree?.edges || []).filter((e) => e.type !== "containment");
+  return html`
+    <div className="card explore">
+      <div className="card-head"><h2>Explore through the knowledge base</h2>
+        <span className="muted small">read-only · no LLM</span></div>
+      <label className="explore-label"><b>1. Attributes</b> · what to retrieve</label>
+      <input type="text" className="explore-input" value=${terms} onInput=${(e) => setTerms(e.target.value)}
+        placeholder="Example: patient age, diagnosis, visit date"
+        onKeyDown=${(e) => { if (e.key === "Enter") run(); }} />
+      <p className="explore-help">Plain words, comma-separated. Each is matched semantically to an entity, a sub-entity or a property.</p>
+      <label className="explore-label"><b>2. Conditions</b> · how to filter the rows (optional, one per line)</label>
+      <textarea className="explore-filters" rows=${Math.max(2, filters.split("\n").length)} value=${filters}
+        onInput=${(e) => setFilters(e.target.value)} placeholder=${"Example: patient age > 60"}></textarea>
+      <p className="explore-help">Write one condition per line. Compare an attribute with a value (<code>patient age ${">"} 60</code>) or with another attribute (<code>patient weight ${">"} patient height</code>), using =, !=, ${">"}, ${">="}, ${"<"}, ${"<="}.</p>
+      <div className="row" style=${{ marginTop: 8 }}>
+        <button className="primary" disabled=${busy || !terms.trim() && !filters.trim()} onClick=${run}>${busy ? "Running…" : "Find and extract"}</button>
+        ${res?.rows?.length > 0 && html`<button onClick=${downloadJson} disabled=${saving}
+          title="Every row, from every document, as JSON with the matches, the join path and the pipeline used">${saving ? "Preparing JSON…" : "Download JSON"}</button>`}
+        ${error && html`<span className="small criteria-warn">${error}</span>`}
+      </div>
+      ${res && html`
+        <div className="explore-section">
+          <h3>1 · Matched in the pseudo-graph</h3>
+          <table className="explore-matches"><tbody>
+            ${res.matches.map((m) => html`<tr key=${m.term} className=${m.matched ? "" : "unmatched"}>
+              <td><b>${m.term}</b></td><td>→</td>
+              <td>${m.matched ? html`<code>${disp(m.entity)}</code>${m.property && html` · <code>${m.property}</code>`}` : "no match"}</td>
+              <td className="muted small">${m.how === "name" ? "by name" : `semantic ${m.score.toFixed(2)}`}${m.condition ? " · from a condition" : ""}</td></tr>`)}
+          </tbody></table>
+          ${res.filters.length > 0 && html`<p className="small" style=${{ margin: "8px 0 0" }}>Conditions:
+            ${res.filters.map((c, i) => html`<span key=${i} className="explore-cond"><code>${c.left}</code> ${c.op}
+              ${c.right_is_column ? html`<code>${c.right}</code>` : html`<b>${JSON.stringify(c.right)}</b>`}</span>`)}</p>`}
+        </div>
+        <div className="explore-section">
+          <h3>2 · Connected through validated relationships</h3>
+          ${!res.tree ? html`<p className="small criteria-warn">${res.message || "Nothing to connect."}</p>` : html`
+            <p className="small">From <code>${disp(res.tree.root)}</code>${joins.length ? ":" : ", all inside the same documents (containment only)."}</p>
+            ${joins.length > 0 && html`<ul className="explore-joins">${joins.map((e) => html`<li key=${e.source + e.target}>
+              <code>${disp(e.source)}.${e.source_field}</code> → <code>${disp(e.target)}.${e.target_field}</code>
+              <span className="muted"> · ${e.weight === 1 ? "strong" : "weak"}</span></li>`)}</ul>`}
+            <details className="explore-pipeline"><summary>MongoDB pipeline (${res.pipeline.length} stages on <code>${res.collection}</code>)</summary>
+              <pre>${JSON.stringify(res.pipeline, null, 1)}</pre></details>`}
+        </div>
+        ${res.tree && html`<div className="explore-section">
+          <h3>3 · Result</h3>
+          <p className="small"><b>${res.n_rows.toLocaleString()}</b> rows${res.filters.length ? " meet the conditions" : ""}${" "}
+            (${res.n_complete.toLocaleString()} with every value), from ${res.scanned === res.total
+              ? `all ${res.total.toLocaleString()}` : `the first ${res.scanned.toLocaleString()} of ${res.total.toLocaleString()}`} documents of <code>${res.collection}</code>.
+            ${res.rows.length < res.n_rows && html`<span className="muted"> Showing ${res.rows.length}.</span>`}</p>
+          ${res.note && html`<p className="small criteria-warn">${res.note}</p>`}
+          <div className="explore-table"><table className="rel-list"><thead><tr>${res.columns.map((c) => html`<th key=${c}>${c}</th>`)}</tr></thead>
+            <tbody>${res.rows.map((r, i) => html`<tr key=${i}>${res.columns.map((c) => html`<td key=${c}>${cellText(r[c])}</td>`)}</tr>`)}</tbody></table></div>
+        </div>`}`}
     </div>`;
 }
 
@@ -527,8 +650,8 @@ function SelectionSummary({ rows }) {
       ${rows.map(([label, on, off]) => html`
         <div key=${label} className="sel-item">
           <span className="sel-label">${label}</span>
-          <span className="sel-on" title="Selected: kept in the knowledge harness"><b>${on.toLocaleString()}</b> selected</span>
-          <span className=${`sel-off ${off ? "" : "none"}`} title="Deselected: left out of the knowledge harness"><b>${off.toLocaleString()}</b> deselected</span>
+          <span className="sel-on" title="Selected: kept in the knowledge base"><b>${on.toLocaleString()}</b> selected</span>
+          <span className=${`sel-off ${off ? "" : "none"}`} title="Deselected: left out of the knowledge base"><b>${off.toLocaleString()}</b> deselected</span>
         </div>`)}
     </div>`;
 }
@@ -609,7 +732,7 @@ function StructureRulesCard() {
       <div className="rules-grid">
         <div>
           <h3>Sub-entity or property?</h3>
-          <p>FLEKH reads a sample of each collection. A field that holds key-value pairs (an object, or a list of
+          <p>FLEKHS reads a sample of each collection. A field that holds key-value pairs (an object, or a list of
             objects) becomes a <b>sub-entity</b>, like <code>PATIENT.IDENTIFIER</code>. Everything else (text, numbers,
             dates, plain lists) is a <b>property</b>. Sub-entities can have their own sub-entities.</p>
         </div>
@@ -648,7 +771,7 @@ function CriteriaCard({ value, used, requested, defaults, running, hasDraft, onC
   const ignored = changed && !running && requested && sameCriteria(value, requested);
   const status = running ? "Inferring with these criteria…"
     : !hasDraft ? "The first inference below uses these criteria."
-    : ignored ? "The new draft was not inferred with these criteria. Restart FLEKH (python app.py) so the server can apply them, then click Apply again."
+    : ignored ? "The new draft was not inferred with these criteria. Restart FLEKHS (python app.py) so the server can apply them, then click Apply again."
     : changed ? "Changed. Apply to infer a new draft, then validate it to update the stored pseudo-graph."
     : "The current draft was inferred with these criteria.";
   return html`
@@ -680,11 +803,21 @@ function CriteriaCard({ value, used, requested, defaults, running, hasDraft, onC
         })}
       </div>
       <label className="criteria-extra">
-        Inclusion alone (without similar names) needs at least
+        Inclusion alone (names not similar) needs a text property with at least
         <input type="number" min="1" step="1" value=${value.min_distinct} disabled=${running}
           onInput=${(e) => onChange({ ...value, min_distinct: Math.max(1, Math.round(Number(e.target.value) || 1)) })} />
-        distinct text values
+        different values in the sample
         <span className="muted"> · default ${defaults.min_distinct}</span>
+      </label>
+      <label className="criteria-extra" title="Larger samples find sparse or skewed references, at a higher cost">
+        Sample
+        <input type="number" min="1" max="100" step="1" value=${Math.round(value.sample_share * 100)} disabled=${running}
+          onInput=${(e) => onChange({ ...value, sample_share: Math.min(100, Math.max(1, Math.round(Number(e.target.value) || 1))) / 100 })} />
+        % of every collection, but at most
+        <input type="number" min="100" step="1000" className="wide" value=${value.sample_max} disabled=${running}
+          onInput=${(e) => onChange({ ...value, sample_max: Math.max(100, Math.round(Number(e.target.value) || 100)) })} />
+        documents, for both <i>f</i> and <i>g</i>
+        <span className="muted"> · default ${Math.round(defaults.sample_share * 100)}% and ${defaults.sample_max.toLocaleString()}</span>
       </label>
       <div className="row criteria-actions">
         <button disabled=${running} onClick=${onReset}
@@ -697,7 +830,8 @@ function CriteriaCard({ value, used, requested, defaults, running, hasDraft, onC
 
 // How the three checks are measured and combined. The thresholds themselves are in the criteria panel.
 function AssociativeRulesCard({ step, rules }) {
-  const r = { weak_weight: 0.5, sample_size: 2000, target_sample: 50000, model: "a local embedding model", ...rules };
+  const r = { weak_weight: 0.5, sample_share: 0.1, sample_max: 5000, model: "a local embedding model", ...rules };
+  const sample = `${Math.round(r.sample_share * 100)}% of the documents (at most ${Number(r.sample_max).toLocaleString()})`;
   const colour = step === 3 ? "blue" : "violet";
   const n = (v) => Number(v).toLocaleString();
   return html`
@@ -714,8 +848,8 @@ function AssociativeRulesCard({ step, rules }) {
       <div className="rules-grid rules-checks">
         <div>
           <h3>1 · Uniqueness</h3>
-          <p>Measured on a sample of up to ${n(r.target_sample)} records of B. The number of distinct values seen
-            is corrected for the sample size, so a large collection costs no more than a small one.</p>
+          <p>Measured on a sample of ${sample} of B. The number of distinct values seen
+            is corrected for the sample size, to estimate how many there are in the whole collection.</p>
         </div>
         <div>
           <h3>2 · Similarity</h3>
@@ -729,7 +863,7 @@ function AssociativeRulesCard({ step, rules }) {
         </div>
         <div>
           <h3>3 · Inclusion</h3>
-          <p>Values of <i>f</i> from ${n(r.sample_size)} sampled documents of A are looked up in <i>g</i>. A compound
+          <p>Values of <i>f</i> from a sample of ${sample} of A are looked up in <i>g</i>. A compound
             value counts when its identifying part is found, so <code>"Patient/123"</code> and <code>"urn:uuid:123"</code>
             match <code>123</code>.</p>
         </div>
@@ -1097,6 +1231,62 @@ const checkScores = (e) => {
   ];
 };
 
+// ---- review first: the most doubtful proposals, with a plain-language explanation ---------------
+// Same order as relations.review_order: weak before strong, then by how close a score is to its threshold.
+const margin = (e) => {
+  const gaps = checkScores(e).filter((c) => c.value != null).map((c) => Math.abs(c.value - c.min));
+  return gaps.length ? Math.min(...gaps) : 0;
+};
+// ordered by what FLEKHS proposed, so a row does not move while the user changes it
+const reviewKey = (e) => [(e.agent_strength ?? e.strength) === "strong" ? 1 : 0, margin(e)];
+const byReview = (a, b) => { const x = reviewKey(a), y = reviewKey(b); return x[0] - y[0] || x[1] - y[1]; };
+
+// "names agree (0.93 ≥ 0.75), only 76% of the values are found (< 80%): weak"
+function explain(e) {
+  if (e.origin === "human" && e.agent_strength == null) return "Added by you.";
+  const [u, sm, inc] = checkScores(e);
+  const parts = [];
+  if (sm.value != null) parts.push(sm.value >= sm.min ? `names agree (${sm.text} ≥ ${sm.min})` : `names differ (${sm.text} < ${sm.min})`);
+  if (inc.value != null) parts.push(inc.value >= inc.min ? `${inc.text} of the values are found (≥ ${pct(inc.min)})`
+    : `only ${inc.text} of the values are found (< ${pct(inc.min)})`);
+  if (u.value != null) parts.push(`the target's values are ${u.text} distinct (≥ ${pct(u.min)})`);
+  const verdict = e.agent_strength === "strong" ? "FLEKHS proposed it as strong, as both signals agree"
+    : sm.value != null && sm.value >= sm.min ? "FLEKHS proposed it as weak, as the names agree but the values only partly"
+    : "FLEKHS proposed it as weak, as the values are found but the names differ";
+  const now = !e.active ? "off" : e.strength;
+  const changed = e.agent_strength && now !== e.agent_strength ? ` You changed it to ${now}.` : "";
+  const close = margin(e) < 0.05 ? " A score is close to its threshold." : "";
+  return `${cap(parts.join(", "))}: ${verdict}.${changed}${close}`;
+}
+
+function ReviewQueue({ edges, pendingIds, onSetLevel, show = 5 }) {
+  const [all, setAll] = useState(false);
+  const queue = useMemo(() => edges.filter((e) => e.kind !== "containment").slice().sort(byReview), [edges]);
+  if (!queue.length) return null;
+  const rows = all ? queue : queue.slice(0, show);
+  return html`
+    <div className="card review-queue">
+      <div className="card-head"><h2>Review first</h2>
+        <span className="muted small">${queue.length} proposal${queue.length > 1 ? "s" : ""}, the most doubtful at the top</span></div>
+      <p className="small muted" style=${{ marginTop: 0 }}>Weak proposals come first, then those whose scores are closest to a threshold.
+        Check these before validating; the rest are clear-cut.</p>
+      <ol className="review-list">
+        ${rows.map((e) => html`
+          <li key=${e.id} className=${pendingIds?.has(e.id) ? "pending" : ""}>
+            <div className="review-head">
+              <span className="rq-name" title=${`${disp(e.source)}.${e.source_field} → ${disp(e.target)}.${e.target_field}`}>
+                <code>${disp(e.source)}.${e.source_field}</code> → <code>${disp(e.target)}.${e.target_field}</code></span>
+              <span className=${`badge ${e.active ? e.strength : "off"}`}>${e.active ? e.strength : "off"}</span>
+              <${LevelSwitch} e=${e} onSetLevel=${onSetLevel} />
+            </div>
+            <div className="review-why small">${explain(e)}</div>
+          </li>`)}
+      </ol>
+      ${queue.length > show && html`<button className="link-btn" onClick=${() => setAll(!all)}>
+        ${all ? "Show fewer" : `Show all ${queue.length}`}</button>`}
+    </div>`;
+}
+
 function Evidence({ e, compact }) {
   if (e.kind === "containment") return null;
   return html`
@@ -1189,7 +1379,7 @@ function PairEditor({ step, source, target, edges, pendingIds, fieldsOf, onSetLe
 
 // ---- graph ---------------------------------------------------------------------------
 
-function GraphCard({ title, nodes, edges, onExpand, onMinimize, minimizeLabel = "Minimize", full }) {
+function GraphCard({ title, nodes, edges, onExpand, onMinimize, minimizeLabel = "Minimize", full, highlight = null }) {
   const ref = useRef(null);
   const net = useRef(null);
   const dataRef = useRef(null);
@@ -1300,12 +1490,16 @@ function GraphCard({ title, nodes, edges, onExpand, onMinimize, minimizeLabel = 
     net.current?.stabilize(600);
   };
 
-  // a clicked entity: it, its neighbours and their relationships stay lit, the rest fades
+  // a clicked entity: it, its neighbours and their relationships stay lit, the rest fades.
+  // Without a click, an explored path (step 5) is lit: its entities and the relationships between them.
   useEffect(() => {
     const d = dataRef.current;
     if (!d || !net.current) return;
-    const near = focus ? new Set([focus, ...net.current.getConnectedNodes(focus)]) : null;
-    const lit = focus ? new Set(net.current.getConnectedEdges(focus)) : null;
+    const path = !focus && highlight?.length
+      ? new Set(d.nodes.getIds().filter((id) => highlight.includes(disp(id)))) : null;
+    const near = focus ? new Set([focus, ...net.current.getConnectedNodes(focus)]) : path;
+    const lit = focus ? new Set(net.current.getConnectedEdges(focus))
+      : path ? new Set(d.links.filter((e) => path.has(e.from) && path.has(e.to)).map((e) => e.id)) : null;
     d.nodes.update(d.nodes.getIds().map((id) => ({ id, opacity: !near || near.has(id) ? 1 : 0.15 })));
     d.edges.update(d.links.map((e) => {
       const on = !lit || lit.has(e.id);
@@ -1313,7 +1507,7 @@ function GraphCard({ title, nodes, edges, onExpand, onMinimize, minimizeLabel = 
       return { id: e.id, color,
                font: { ...e.font, color: on ? e.font.color : "rgba(0,0,0,0)", background: on ? e.font.background : "rgba(0,0,0,0)" } };
     }));
-  }, [focus]);
+  }, [focus, highlight, nodes, edges]);
 
   useEffect(() => {    // re-fit when the card is resized
     if (!ref.current || !window.ResizeObserver) return;
@@ -1362,11 +1556,11 @@ function ExpandedGraph({ db, stage, nodes, edges, onMinimize, minimizeLabel, tit
 }
 
 const TAGLINE = html`From darkness to <span className="accent">knowledge</span>`;
-const FULL_TITLE = "Flexible Knowledge Harness through Pseudo‑Graphs with Human‑in‑the‑Loop for Clinical Trial Applications";
+const FULL_TITLE = "Flexible Knowledge Harvesting for Security‑Critical Clinical Applications";
 
 // Header brand: the logo and tagline; a click goes back to the database selection.
 function Brand({ onHome }) {
-  const logo = html`<img className="brand-logo" src="/images/flekh_logo.png" alt="FLEKH" />`;
+  const logo = html`<img className="brand-logo" src="/images/flekh_logo.png?v=flekhs" alt="FLEKHS" />`;
   return html`
     <div className="brand">
       ${onHome ? html`<button className="brand-btn" onClick=${onHome} title="Back to database selection">${logo}</button>` : logo}
@@ -1375,12 +1569,12 @@ function Brand({ onHome }) {
 }
 
 const GET_STARTED = [
-  { title: "Run a MongoDB server", text: "Any MongoDB instance FLEKH can reach." },
+  { title: "Run a MongoDB server", text: "Any MongoDB instance FLEKHS can reach." },
   { title: "Store your entities", text: "One collection per entity." },
-  { title: "Skip the relationships", text: "FLEKH finds how your entities connect, automatically." },
+  { title: "Skip the relationships", text: "FLEKHS finds how your entities connect, automatically." },
 ];
 
-// First page: logo, tagline, full title, what FLEKH is, then the database to explore.
+// First page: logo, tagline, full title, what FLEKHS is, then the database to explore.
 function Landing({ dbs, error, onSelect }) {
   const [counts, setCounts] = useState({});   // db -> number of collections
   useEffect(() => {
@@ -1390,14 +1584,14 @@ function Landing({ dbs, error, onSelect }) {
   return html`
     <main className="landing">
       <section className="hero">
-        <img className="hero-logo" src="/images/flekh_logo.png" alt="FLEKH" />
+        <img className="hero-logo" src="/images/flekh_logo.png?v=flekhs" alt="FLEKHS" />
         <p className="hero-tagline">${TAGLINE}</p>
         <h1 className="hero-title">${FULL_TITLE}</h1>
       </section>
 
       <section className="intro">
-        <p className="intro-lead"><b>FLEKH is a knowledge harness generator.</b> It discovers what your entities contain
-          and how they relate, as a pseudo-graph you validate.</p>
+        <p className="intro-lead"><b>FLEKHS harvests a knowledge base from your database.</b> It discovers what your entities contain
+          and how they relate, as a pseudo-graph you validate, then uses it to reach the data.</p>
         <div className="intro-steps">
           ${GET_STARTED.map((s, i) => html`
             <div key=${i} className="intro-step">
@@ -1407,14 +1601,14 @@ function Landing({ dbs, error, onSelect }) {
         </div>
         <div className="intro-row">
           <span className="intro-label">Built for</span>
-          ${["Knowledge harnesses for AI agents", "Visualization & relationship discovery", "Machine learning experiments"]
+          ${["Knowledge bases for AI agents", "Visualization & relationship discovery", "Machine learning experiments"]
             .map((t) => html`<span key=${t} className="chip">${t}</span>`)}
         </div>
       </section>
 
       <section className="db-picker">
         <h2>Choose a database to explore</h2>
-        <p className="db-picker-sub">In four reviewed steps, FLEKH builds the knowledge harness, and you validate each one.</p>
+        <p className="db-picker-sub">In four reviewed steps, FLEKHS harvests the knowledge base, and you validate each one; a fifth explores the data through it.</p>
         ${error ? html`<div className="db-empty">Could not reach MongoDB: ${error}</div>`
           : dbs === null ? html`<div className="db-empty">Looking for databases…</div>`
           : !dbs.length ? html`<div className="db-empty">No databases found. Load one into MongoDB, then reload this page.</div>`

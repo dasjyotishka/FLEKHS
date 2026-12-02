@@ -9,11 +9,14 @@ in the order UNIQUENESS (3 below), SIMILARITY (1), INCLUSION (2):
      a) the embedding model (semantic.py) scores the two property names   subject_id ~ ID_Subject
      b) direct match: one name contains the other once both are lower-cased and stripped of
         every character that is not a letter or a digit (score 1)         subject ⊂ subject_id
+     c) typed reference: most values of f carry a type prefix that names entity B (score 1)
+        subject.reference = "Patient/123", "Patient/456" ...  ->  MimicPatient
+        (FHIR, URNs and many APIs write references this way)
    The names match when the score is at least NAME_SIM (the thresholds in capitals are
    defaults; the user can change them for a run, see criteria()).
 
 Everything is estimated from samples, so a large collection costs no more than a small one:
-A.f from the profile sample (SAMPLE_SIZE documents), B.g from TARGET_SAMPLE documents of B.
+A.f and B.g each from a sample of min(10% of the collection, 5,000 documents) (profiler.sample_size).
 When B is no larger than its sample, the estimates are exact.
 
 2. INCLUSION. overlap = share of A.f's sampled values that exist in B.g. A value also counts
@@ -45,7 +48,7 @@ import math
 import re
 from collections import defaultdict
 
-from .profiler import SAMPLE_SIZE, TARGET_SAMPLE, sample_values
+from .profiler import SAMPLE_MAX, SAMPLE_SHARE, sample_values_many
 from .semantic import model_label, similarity_matrix, words
 
 # Default association criteria. The user can change them for a run of step 3 or 4 (see criteria()).
@@ -54,30 +57,43 @@ MIN_OVERLAP = 0.8
 MIN_KEY_RATIO = 0.3
 MIN_DISTINCT = 5
 DEFAULT_CRITERIA = {"min_key_ratio": MIN_KEY_RATIO, "name_sim": NAME_SIM,
-                    "min_overlap": MIN_OVERLAP, "min_distinct": MIN_DISTINCT}
+                    "min_overlap": MIN_OVERLAP, "min_distinct": MIN_DISTINCT,
+                    # every collection (A for f, B for g) is sampled once, at min(sample_share of
+                    # its documents, sample_max documents); the same sample serves both criteria
+                    "sample_share": SAMPLE_SHARE, "sample_max": SAMPLE_MAX}
+COUNT_KEYS = ("min_distinct", "sample_max")      # whole numbers, not shares
 STRENGTH_WEIGHT = {"strong": 1.0, "weak": 0.5}
 
 _NOT_ALNUM = re.compile(r"[^a-z0-9]")
 _SPLIT = re.compile(r"[/:#|]")
+_TYPED = re.compile(r"^([a-z][a-z_]*)[/:]")       # "patient/123", "urn:uuid:..." (values are lower-cased)
 _INTEGER = re.compile(r"-?\d+")
 _DECIMAL = re.compile(r"-?\d*\.\d+(e-?\d+)?|-?\d+e-?\d+|nan|inf")
+# dates and timestamps ("2150-01-01", "2150-01-01t08:00:00-04:00") are measurements, not identifiers
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([t ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(z|[+-]\d{2}:?\d{2})?)?")
 
 
 def criteria(overrides=None):
     """The association criteria for a run: the defaults, with the user's values where given.
-    Shares and the similarity score are kept within [0, 1]; min_distinct is a whole number >= 1."""
+    Shares and the similarity score are kept within [0, 1]; counts are whole numbers >= 1
+    (sample sizes >= 100)."""
     c = dict(DEFAULT_CRITERIA)
     for k, v in (overrides or {}).items():
         if k not in c or v is None:
             continue
-        c[k] = max(1, int(round(float(v)))) if k == "min_distinct" else min(1.0, max(0.0, float(v)))
+        if k in COUNT_KEYS:
+            c[k] = max(100 if k.startswith("sample") else 1, int(round(float(v))))
+        elif k == "sample_share":
+            c[k] = min(1.0, max(0.01, float(v)))
+        else:
+            c[k] = min(1.0, max(0.0, float(v)))
     return c
 
 
 def rules(used=None):
     """Sent to the UI and stored with each draft: the criteria used, the defaults, and the fixed settings."""
-    return {**criteria(used), "defaults": dict(DEFAULT_CRITERIA),
-            "sample_size": SAMPLE_SIZE, "target_sample": TARGET_SAMPLE,
+    c = criteria(used)
+    return {**c, "defaults": dict(DEFAULT_CRITERIA),
             "strong_weight": STRENGTH_WEIGHT["strong"], "weak_weight": STRENGTH_WEIGHT["weak"],
             "model": model_label()}
 
@@ -129,12 +145,24 @@ def _columns(profiles):
             values = info["_values"]
             if not values or values <= {"true", "false"} or any(_DECIMAL.fullmatch(v) for v in values):
                 continue
+            if sum(1 for v in values if _DATE.fullmatch(v)) >= 0.8 * len(values):     # dates
+                continue
             cols.append({
                 "entity": p["name"], "field": field, "values": values,
                 "examples": info["examples"], "distinct": len(values),
                 "is_text": any(not _INTEGER.fullmatch(v) for v in values),
+                "type_prefix": _type_prefix(values),
             })
     return cols
+
+
+def _type_prefix(values, share=0.8):
+    """The type written before the identifier in most values ("patient" for "patient/123"), or None."""
+    heads = [m.group(1) for v in values if (m := _TYPED.match(v))]
+    if not heads or len(heads) < share * len(values):
+        return None
+    top = max(set(heads), key=heads.count)
+    return top if heads.count(top) >= share * len(values) else None
 
 
 def _bare(name):
@@ -158,6 +186,9 @@ class _Names:
         bf, bg = _bare(f), _bare(g)
         if bf and bg and (bf in bg or bg in bf):
             options.append((1.0, "direct_match"))
+        prefix, target = _bare(s.get("type_prefix")), _bare(t["entity"].split(".")[-1])
+        if prefix and target and (prefix in target or target in prefix):
+            options.append((1.0, "typed_reference"))
         return max(options)
 
 
@@ -195,16 +226,20 @@ def find_relationships(profiles, db_name, allow_pair, log=print, crit=None):
     shares = _shared_value_index(cols)
     log(f"Comparing {len(cols)} properties of {len(profiles)} entities (names: {model_label()})")
     log(f"Criteria: uniqueness >= {_pct(min_key_ratio)}, similarity >= {name_sim:.2f}, "
-        f"inclusion >= {_pct(min_overlap)}, inclusion alone needs >= {min_distinct} distinct text values")
+        f"inclusion >= {_pct(min_overlap)}, inclusion alone needs >= {min_distinct} distinct text values; "
+        f"samples: min({_pct(c['sample_share'])} of each collection, {c['sample_max']:,} documents)")
 
     targets = {}
 
     def target_of(t):
-        """(values in B's sample, uniqueness, coverage) of B.g, read once."""
+        """(values in B's sample, uniqueness, coverage) of B.g. Every collection is sampled once per
+        run (profiles): the same sample gives A.f as a source and B.g as a target, for uniqueness
+        and inclusion alike."""
         key = (t["entity"], t["field"])
         if key not in targets:
             e = entities[t["entity"]]
-            values, sampled = sample_values(db_name, e["base"], e["path"], t["field"])
+            values = t["values"]
+            sampled = e["sampled"]                       # records of B in the sample
             targets[key] = (values, *_estimate(len(values), sampled, max(e["count"], sampled, 1)))
         return targets[key]
 
@@ -223,7 +258,7 @@ def find_relationships(profiles, db_name, allow_pair, log=print, crit=None):
             if uniq < min_key_ratio:                     # check 1, uniqueness: B.g is not a key
                 continue
             ov = min(1.0, overlap(s["values"], tv) / coverage)   # check 3, inclusion
-            if name_ok and ov >= min_overlap:            # similarity and inclusion
+            if name_ok and ov >= min_overlap:          # similarity and inclusion
                 strength = "strong"
             elif name_ok and ov > 0:                     # similarity only
                 strength = "weak"
@@ -268,18 +303,45 @@ def _prune(found):
         keys_of[(e["source"], e["source_field"])].add((e["target"], e["target_field"]))
 
     def keep(e):
+        a, b = (e["source"], e["source_field"]), (e["target"], e["target_field"])
+        # two properties that both strongly reference the same identifier are not linked to each
+        # other, whatever the strength of that link: they already join through the identifier
+        if (keys_of[a] - {b}) & (keys_of[b] - {a}):
+            return False
         if e["strength"] == "strong":
             return True
-        if (e["source"], e["source_field"], e["target"]) in strong_into:
-            return False
-        return not (keys_of[(e["source"], e["source_field"])] & keys_of[(e["target"], e["target_field"])])
+        return (e["source"], e["source_field"], e["target"]) not in strong_into
 
     return [e for e in edges if keep(e)]
 
 
 def verify_edge(db_name, source, source_field, target, target_field):
     """(inclusion, uniqueness) of a relationship a user added, from samples. source / target: {base, path, count}."""
-    sv, _ = sample_values(db_name, source["base"], source["path"], source_field, size=SAMPLE_SIZE)
-    tv, sampled = sample_values(db_name, target["base"], target["path"], target_field)
+    if source["base"] == target["base"]:                 # one collection: one sample for both
+        (sv, _), (tv, sampled) = sample_values_many(
+            db_name, source["base"], [(source["path"], source_field), (target["path"], target_field)])
+    else:
+        (sv, _), = sample_values_many(db_name, source["base"], [(source["path"], source_field)])
+        (tv, sampled), = sample_values_many(db_name, target["base"], [(target["path"], target_field)])
     uniq, coverage = _estimate(len(tv), sampled, max(target.get("count") or 0, sampled, 1))
     return round(min(1.0, overlap(sv, tv) / coverage), 3), round(uniq, 3)
+
+
+# ---- review order ----------------------------------------------------------------
+# The user reviews the most doubtful proposals first (deferring only uncertain matches to a
+# person, as in recent schema-matching work): weak ones before strong ones, then by how close a
+# score is to its threshold. The UI orders its "Review first" card the same way (app.js reviewKey).
+
+def margin(e, crit=None):
+    """Smallest distance between one of the three scores and its threshold (0 = on a threshold)."""
+    c = criteria(crit)
+    pairs = [(e.get("target_key_ratio"), c["min_key_ratio"]), (e.get("name_similarity"), c["name_sim"]),
+             (e.get("overlap"), c["min_overlap"])]
+    gaps = [abs(v - t) for v, t in pairs if v is not None]
+    return min(gaps) if gaps else 0.0
+
+
+def review_order(edges, crit=None):
+    """The proposals, most doubtful first."""
+    return sorted(edges, key=lambda e: ((e.get("agent_strength") or e.get("strength")) == "strong",
+                                        margin(e, crit), e.get("id", "")))

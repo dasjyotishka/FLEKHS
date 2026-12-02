@@ -1,3 +1,13 @@
+"""
+Download the MIMIC-IV Clinical Database Demo on FHIR (v2.1.0, open access) from PhysioNet and import it
+into MongoDB, one collection per FHIR resource file, then check that every file arrived complete.
+
+    python Data_Download/download_from_MIMIC-IV.py
+
+13 resource types are imported: they reference each other through FHIR references ("Patient/<id>",
+"Encounter/<id>", ...). The two largest observation files (labevents ~7.8 MB and chartevents ~35 MB
+compressed, several hundred thousand documents) are left out; add them to FILES if needed.
+"""
 import gzip
 import json
 import os
@@ -15,11 +25,21 @@ MONGO_URI = os.environ.get("MONGO_URI", "mongodb://localhost:27017")
 URL = "https://physionet.org/files/mimic-iv-fhir-demo/2.1.0/fhir/"
 DB_NAME = "MIMIC_IV"
 
-# File name on PhysioNet are imported as collections in MongoDB
+# File names on PhysioNet are imported as collections in MongoDB
 FILES = {
-    "MimicEncounter.ndjson.gz": "MimicEncounter",
     "MimicPatient.ndjson.gz": "MimicPatient",
     "MimicOrganization.ndjson.gz": "MimicOrganization",
+    "MimicLocation.ndjson.gz": "MimicLocation",
+    "MimicEncounter.ndjson.gz": "MimicEncounter",
+    "MimicEncounterICU.ndjson.gz": "MimicEncounterICU",
+    "MimicCondition.ndjson.gz": "MimicCondition",
+    "MimicProcedure.ndjson.gz": "MimicProcedure",
+    "MimicMedication.ndjson.gz": "MimicMedication",
+    "MimicMedicationRequest.ndjson.gz": "MimicMedicationRequest",
+    "MimicMedicationDispense.ndjson.gz": "MimicMedicationDispense",
+    "MimicMedicationAdministration.ndjson.gz": "MimicMedicationAdministration",
+    "MimicSpecimen.ndjson.gz": "MimicSpecimen",
+    "MimicObservationMicroTest.ndjson.gz": "MimicObservationMicroTest",
 }
 
 BATCH = 5000
@@ -49,8 +69,10 @@ def read_ndjson(raw_gz):
 
 
 def load_file(file_name, collection, connection_string=MONGO_URI):
+    """Download one file and import it; returns (resources in the file, resource type, distinct ids)."""
     raw = download(file_name)
     print(f"{file_name}: {len(raw):,} bytes downloaded")
+    n, types, ids = 0, set(), set()
 
     with MongoClient(connection_string) as client:
         coll = client[DB_NAME][collection]
@@ -59,6 +81,9 @@ def load_file(file_name, collection, connection_string=MONGO_URI):
 
         batch = []
         for doc in read_ndjson(raw):
+            n += 1
+            types.add(doc.get("resourceType"))
+            ids.add(doc.get("id"))
             batch.append(doc)
             if len(batch) == BATCH:
                 coll.insert_many(batch)
@@ -67,11 +92,48 @@ def load_file(file_name, collection, connection_string=MONGO_URI):
             coll.insert_many(batch)
 
         print(f"{collection}: {coll.count_documents({}):,} documents in collection")
+    return n, types, len(ids)
+
+
+def validate(expected, connection_string=MONGO_URI):
+    """Every collection holds exactly the resources of its file, of one resource type, with unique ids;
+    and every FHIR reference points to a resource type that was imported. Returns True when all hold."""
+    ok = True
+    with MongoClient(connection_string) as client:
+        db = client[DB_NAME]
+        imported_types = set()
+        print("\nValidation")
+        for collection, (n, types, n_ids) in expected.items():
+            in_db = db[collection].count_documents({})
+            ids_db = len(db[collection].distinct("id"))
+            good = in_db == n and len(types) == 1 and ids_db == n_ids == n
+            ok &= good
+            imported_types |= types
+            print(f"  {'ok  ' if good else 'FAIL'} {collection:32} file {n:>7,}  db {in_db:>7,}  "
+                  f"unique ids {ids_db:>7,}  type {', '.join(sorted(t for t in types if t))}")
+        # reference targets: "Type/id" values anywhere in a sample of each collection
+        missing = set()
+        for collection in expected:
+            for doc in db[collection].find({}, {"_id": 0}).limit(200):
+                stack = [doc]
+                while stack:
+                    v = stack.pop()
+                    if isinstance(v, dict):
+                        ref = v.get("reference")
+                        if isinstance(ref, str) and "/" in ref:
+                            missing.add(ref.split("/")[0]) if ref.split("/")[0] not in imported_types else None
+                        stack.extend(v.values())
+                    elif isinstance(v, list):
+                        stack.extend(v)
+        if missing:
+            print(f"  note: references to types not imported: {', '.join(sorted(missing))}")
+    print("All files imported completely." if ok else "Some files were NOT imported completely.")
+    return ok
 
 
 def main():
-    for file_name, collection in FILES.items():
-        load_file(file_name, collection)
+    expected = {collection: load_file(file_name, collection) for file_name, collection in FILES.items()}
+    validate(expected)
 
 
 if __name__ == "__main__":

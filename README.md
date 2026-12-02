@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="Images/flekh_logo.png" alt="FLEKH logo" width="260" />
+  <img src="Images/flekh_logo.png" alt="FLEKHS logo" width="290" />
 </p>
 
 <h3 align="center"><i>From darkness to knowledge</i></h3>
 
 <p align="center">
-  <b>Flexible Knowledge Harness through Pseudo-Graphs for Clinical Trial Applications</b>
+  <b>Flexible Knowledge Harvesting for Security-Critical Clinical Applications</b>
 </p>
 
 <p align="center">
@@ -18,41 +18,55 @@
 
 ---
 
-## What is FLEKH?
+## What is FLEKHS?
 
-AI agents are only as reliable as the **harness** around them. An agent that works on a database
-needs to know *which entities exist and how they connect* before it can query them correctly.
+Modern clinical trials produce biological data (biopsies, gene profiling, flow cytometry) alongside
+clinical data (case report forms, treatments, progression, survival), and both must be monitored
+*while* the trial runs. New instruments, panels and timepoints keep arriving, so a relational schema
+fixed in advance is hard to maintain. A flexible document schema handles these changes, but leaves the
+relationships between entities partly declared or implicit, and data exploration, survival analyses,
+machine learning and AI agents all depend on them. Clinical data also must not leave the
+organisation's servers, so an external LLM or agent that reads the records is a regulatory risk.
 
-Modern clinical studies make that hard. While a study is running, new modalities, assays, panels and timepoints may be added, so a fixed relational schema often becomes a bottleneck for on-the-fly analysis. Integrating Agentic AI systems to interact with the database *while* the clinical study is continuing becomes difficult often due to both the rapidly evolving nature of the data and security concerns. 
-
-**FLEKH builds the knowledge side of an agent harness directly inside your MongoDB database.**
+**FLEKHS harvests a knowledge base (KB) from the data itself, inside your MongoDB database**: which
+entities exist, what they contain and how they connect. The KB describes the database, not a copy of
+it. A human validates it, and any consumer can use it, from a clinician exploring the trial to an
+agent that reasons over a conceptual model instead of patient records.
 
 - 🧩 **Entities only.** Import each entity as a collection: flat tables, FHIR resources or fully nested patient records.
 - 🔗 **Relationships are inferred, not imported.**
   - *Containment* comes from nesting (an entity holds its sub-entity).
-  - *Associations* are like foreign keys, inferred from three criteria: **Uniqueness**, **Similarity** and **Inclusion**.
-- 🔒 **No data leaves the database.** No large language model is used. A small local embedding model (`all-MiniLM-L6-v2`, ~90 MB, CPU) compares *names*, never record values.
-- 🧑‍⚕️ **Human-in-the-loop.** Every step is a draft that you review, edit and validate. Every decision is recorded with its evidence.
-- 🕸️ **Pseudo-graph output.** The validated result is a weighted graph of entities and relationships, stored next to your data, ready for agents, analyses or visualisation.
+  - *Associations* are like foreign keys, inferred from three explainable criteria: **Uniqueness**, **Similarity** and **Inclusion**.
+- 🔒 **No data leaves the database.** No large language model is used. A small local language model (`all-MiniLM-L6-v2`, ~90 MB, CPU) compares *names*, never record values.
+- 🧑‍⚕️ **Human-in-the-loop.** Every step is a draft that you review, edit and validate; the most doubtful proposals come first. Every decision is recorded with its evidence.
+- 🕸️ **Pseudo-graph output.** The validated KB is a weighted graph of entities and relationships, stored next to your data as an adjacency list.
+- 🔎 **Explore without seeing the data.** Name attributes and conditions in plain words; FLEKHS finds them in the pseudo-graph, joins them through the validated relationships and runs one read-only MongoDB query.
 
 ---
 
 ## How it works
 
-FLEKH recovers the conceptual model of a database in **four reviewed steps**, creating a knowledge harness for your Agentic systems. A step unlocks only
-when the previous one is validated.
+<p align="center">
+  <img src="ICDE_2027/figures/architecture_vertical.png" alt="Architecture of FLEKHS: the knowledge base and the source database in MongoDB; the Python inference engine with entities, relationships, heuristics, the SLM and Explore; FastAPI, React and the human" width="520" />
+</p>
+<p align="center"><sub><b>Architecture.</b> The inference engine reads samples of the source database and stores the
+validated knowledge base beside it; agents, ML experiments and data analysis query the knowledge base, not the records.</sub></p>
 
-| Step | What FLEKH proposes | What you can do |
-|:---:|---|---|
-| **1** | **Base entities**: one per collection | Select, add or remove entities |
-| **2** | **Sub-entities, properties and containment** found by walking the nested documents | Drop or restore sub-entities and properties |
-| **3** | **Associations between base entities** | Set each to strong / weak / off, or add your own |
-| **4** | **Associations involving sub-entities** | Same as step 3 |
+FLEKHS harvests the KB in **four reviewed steps** and then lets you **use** it in a fifth. A step
+unlocks only when the previous one is validated, and changing a step resets the later ones.
+
+| Step (as in the app) | What FLEKHS proposes | What you can do |
+|:---|---|---|
+| **1 · Base Entities** | One base entity per collection | Remove collections, or add one by name |
+| **2 · Sub-entities & Containment** | Sub-entities, properties and containment, found by walking the nested documents | Drop or restore sub-entities and properties |
+| **3 · Base Associations** | Associations between base entities | Tune the criteria and re-infer; set each to strong / weak / off, or add your own |
+| **4 · Sub-entity Associations** | Associations involving sub-entities | Same as step 3; then view and download the final pseudo-graph |
+| **5 · Explore** | The entities and properties named in plain words, connected through the validated relationships | Add conditions, preview the rows, download them as JSON |
 
 
-### What FLEKH builds
+### What FLEKHS builds
 
-For a database `<db>`, FLEKH creates a companion database **`KH_<db>`** with two collections:
+For a database `<db>`, FLEKHS creates a companion database **`KB_<db>`** with two collections:
 
 | Collection | Content |
 |---|---|
@@ -69,14 +83,18 @@ FLEKH/
 ├── requirements.txt
 ├── .env                      # MONGO_URI (you create it, not committed)
 ├── Build_Knowledge_Harness/  # the inference engine
-│   ├── profiler.py           #   step 2: sub-entities, properties, containment
-│   ├── relations.py          #   steps 3-4: uniqueness, similarity, inclusion
+│   ├── profiler.py           #   sampling; step 2: sub-entities, properties, containment
+│   ├── relations.py          #   steps 3-4: uniqueness, similarity, inclusion; review order
 │   ├── semantic.py           #   name embeddings (all-MiniLM-L6-v2)
 │   ├── pipeline.py           #   the four steps
-│   ├── registry.py           #   KH_<db>: Inference_State + Adjacency_List
+│   ├── explore.py            #   step 5: term matching, join tree, read-only pipeline
+│   ├── export.py             #   adjacency matrix (CSV), adjacency list (JSON), data dictionary (MD)
+│   ├── evaluate.py           #   precision / recall against ground truth
+│   ├── registry.py           #   KB_<db>: Inference_State + Adjacency_List
 │   └── mongo.py              #   MongoDB client
 ├── Frontend/                 # React single-page app (no build step) + vis-network graph
 ├── Data_Download/            # scripts that load the public demo datasets into MongoDB
+├── ICDE_2027/                # the demo paper (main.tex) and its figures
 └── Images/                   # logo and favicon
 ```
 
@@ -87,14 +105,13 @@ FLEKH/
 ### Prerequisites
 
 - **Python 3.10+**
-- A **MongoDB** server FLEKH can reach. This can be local ([Community Server](https://www.mongodb.com/try/download/community)), in Docker, or MongoDB Atlas.
+- A **MongoDB** server FLEKHS can reach: local ([Community Server](https://www.mongodb.com/try/download/community)), in Docker, or MongoDB Atlas. MongoDB 6.0 or later runs Explore's joins fastest.
 - **Internet access on first run.** The embedding model is downloaded from Hugging Face once, and the web page loads React and vis-network from a CDN.
-
 
 ### Install
 
 ```bash
-git clone <your-repo-url> FLEKH
+git clone https://github.com/dasjyotishka/FLEKH.git
 cd FLEKH
 
 python -m venv .venv
@@ -118,27 +135,24 @@ MONGO_URI=mongodb://localhost:27017
 
 ## 1. Download the data
 
-FLEKH works on **any** schema with entities of your source schema being stored in corresponding MongoDB collections. To reproduce the demo,
-load the two public datasets below. Both scripts read `MONGO_URI` from `.env`.
+FLEKHS works on **any** database whose entities are stored one per MongoDB collection. To reproduce
+the demo, load the two public datasets below. Both scripts read `MONGO_URI` from `.env`.
 
-### CMI-PB (purely relational)
+### CMI-PB (relational)
 
 [CMI-PB](https://www.cmi-pb.org/data) is a multi-omics resource from a pertussis booster vaccination
 cohort. It is relational at its source, but its public API serves **each table as separate JSON
-entities, without declared keys**. That makes it a good test for relationship discovery.
+entities, without declared keys**, which makes it a good test for relationship discovery.
 
 ```bash
 python Data_Download/download_from_CMI-PB.py
 ```
 
-- Creates the database **`CMI-PB`** with one flat collection per table: `subject`, `specimen`, `plasma_ab_titer`, `plasma_cytokine_concentration_by_olink`, `plasma_cytokine_concentration_by_legendplex`, `pbmc_cell_frequency`, `t_cell_polarization`, `t_cell_activation`, `cell_type`, `gene` and `pbmc_gene_expression`.
+- Creates the database **`CMI_PB`** with one flat collection per table: `subject`, `specimen`, `plasma_ab_titer`, `plasma_cytokine_concentration_by_olink`, `plasma_cytokine_concentration_by_legendplex`, `pbmc_cell_frequency`, `t_cell_polarization`, `t_cell_activation`, `cell_type`, `gene` and `pbmc_gene_expression`.
 - `pbmc_gene_expression` has about **41.6 million rows**. It is downloaded page by page and can be **resumed** if interrupted.
-- Options at the top of the script:
-  - `FRESH_START = True` drops the collections and starts over.
-  - Otherwise the gene expression download continues from where it stopped.
+- `FRESH_START = True` at the top of the script drops the collections and starts over; otherwise the gene expression download continues from where it stopped.
 
-
-### MIMIC-IV Clinical Database Demo on FHIR (relational + nested)
+### MIMIC-IV Clinical Database Demo on FHIR (relational and nested)
 
 The [PhysioNet demo release](https://physionet.org/content/mimic-iv-fhir-demo/2.1.0/) is openly
 accessible. FHIR resources nest objects and lists, and refer to each other through compound values
@@ -148,16 +162,18 @@ such as `"Patient/123"`.
 python Data_Download/download_from_MIMIC-IV.py
 ```
 
-- Creates the database **`MIMIC_IV`** with the collections `MimicPatient` (100), `MimicEncounter` (275) and `MimicOrganization` (1), each FHIR resource stored exactly as in the NDJSON files.
+- Creates the database **`MIMIC_IV`** with **13 collections** (78,460 documents), one per FHIR resource type, each stored exactly as in the NDJSON files: `MimicPatient` (100), `MimicOrganization` (1), `MimicLocation`, `MimicEncounter` (275), `MimicEncounterICU`, `MimicCondition`, `MimicProcedure`, `MimicMedication`, `MimicMedicationRequest`, `MimicMedicationDispense`, `MimicMedicationAdministration` (36,131), `MimicSpecimen` and `MimicObservationMicroTest`.
+- After the import, the script **validates** every collection: document count, a single resource type, unique ids, and any referenced types that were not imported.
+- The two largest observation files (lab and chart events) are left out; add them to `FILES` if needed.
 - `FRESH_START = True` (the default) drops each collection first, so reruns do not duplicate documents.
 
-### IMpower150 (purely nested)
+### IMpower150 (nested)
 
-The IMpower150 trial data used in the paper (one nested document per patient, with clinical,
-aggregated and gene-mutation time series) is **not publicly distributed**, so no download script
-is provided.
+The IMpower150 phase III trial data used in the paper (one nested document per patient, with
+clinical, aggregated and gene-mutation time series) is **not publicly distributed**, so no download
+script is provided.
 
-### Discover with your own data!
+### Use your own data
 
 Import each entity as its own collection, and do not worry about keys. For example:
 
@@ -171,7 +187,7 @@ mongoimport --uri "$MONGO_URI" --db MyStudy --collection visits --jsonArray --fi
 
 ---
 
-## 2. Run the app and build the knowledge harness
+## 2. Run the app and harvest the knowledge base
 
 ```bash
 python app.py
@@ -179,51 +195,34 @@ python app.py
 
 Then open **http://127.0.0.1:8000**. (Alternatively, run `uvicorn app:app --port 8000`.)
 
-1. **Choose a database** on the landing page. Every database on the server is listed, except MongoDB's own and the `KH_*` databases FLEKH writes.
-2. **Step 1 · Base entities.** Keep the collections you want to analyse, then **Validate**.
-3. **Step 2 · Sub-entities & containment.** Click **Infer**.
-   - FLEKH samples each collection and shows a searchable tree of sub-entities and properties.
-   - Untick what you do not need, then **Validate**.
-4. **Step 3 · Base associations.** Click **Infer**.
-   - The adjacency matrix shows strong (filled) and weak (dotted) relationships.
-   - Click a cell to see the three scores, change a relationship to strong / weak / off, or **add your own**. Then **Validate**.
-5. **Step 4 · Sub-entity associations.** Same as step 3, for relationships that involve nested sub-entities.
-6. **Show final Pseudo-Graph** to explore the result full screen.
-   - Containment edges are **orange**, associations between base entities **blue**, and associations involving sub-entities **violet**.
-   - **Bold** edges are strong, thin edges weak, and **dotted** edges were edited by you.
 
-The **Relationship Pseudo-Graph** stays pinned beside the steps and grows with every validation.
-Open *How relationships are found* in steps 3 and 4 to see the rules with the exact thresholds the
-server uses.
+### Read the knowledge base
 
-### Read the harness
+The pseudo-graph and the inference state are stored in MongoDB in the database `KB_<original database>`,
+so an agent, a notebook or `mongosh` can read them directly. Programs can also use the API:
 
-The pseudo-graph and inference_states is stored in MongoDB as two collections in a new database `KH_<original database>`, so an agent, a notebook or `mongosh` can read it directly. 
+| Endpoint | Use |
+|---|---|
+| `GET /api/export/<db>?format=csv` (or `json`, `md`) | adjacency matrix, adjacency list, data dictionary |
+| `POST /api/explore` with `{"db_name": ..., "terms": [...], "filters": [...]}` | matches, join tree and preview rows |
+| `POST /api/explore/download` (same body), then `GET /api/jobs/<id>` and `GET /api/explore/download/<id>` | every row as JSON |
 
 
----
+
 
 ## Tuning
 
-The four association criteria (the first four rows below) can be changed **in the app**, in the
-*Association criteria* panel of steps 3 and 4: move a slider, click **Apply and re-infer**, review the
-new draft and validate it. The criteria used are stored with each draft in `Inference_State`
-(`step3.rules`, `step4.rules`), next to the defaults.
-
-The defaults live in [`Build_Knowledge_Harness/relations.py`](Build_Knowledge_Harness/relations.py), and the sample sizes in [`Build_Knowledge_Harness/profiler.py`](Build_Knowledge_Harness/profiler.py).
-
 | Parameter | Default | Meaning |
 |---|---:|---|
-| `MIN_KEY_RATIO` | 0.3 | minimum **Uniqueness** of the target property |
-| `NAME_SIM` | 0.75 | minimum **Similarity** of names |
-| `MIN_OVERLAP` | 0.8 | minimum **Inclusion** of values |
-| `MIN_DISTINCT` | 5 | distinct text values needed to trust inclusion alone |
-| `SAMPLE_SIZE` | 2,000 | documents sampled per collection (profiling) |
-| `TARGET_SAMPLE` | 50,000 | documents sampled to check a target property |
-| `MAX_KEYS` | 50 | above this many keys, an object is a *map* (keys are data) |
+| `MIN_KEY_RATIO` | 0.3 | minimum **Uniqueness** of the referenced property *g* (τ<sub>U</sub>) |
+| `NAME_SIM` | 0.75 | minimum **Similarity** of names (τ<sub>S</sub>) |
+| `MIN_OVERLAP` | 0.8 | minimum **Inclusion** of values (τ<sub>I</sub>) |
+| `MIN_DISTINCT` | 5 | different text values the referencing property needs in its sample for inclusion alone to count (δ) |
+| `SAMPLE_SHARE` | 10% | share of every collection that is sampled (*p*); one sample serves *f* and *g*, for uniqueness and inclusion |
+| `SAMPLE_MAX` | 5,000 | but at most this many documents (*m*) |
+| `MAX_KEYS` | 50 | above this many keys, an object is a *map* (its keys are data) |
 
-If the embedding model cannot be loaded, FLEKH falls back to plain string similarity and says so in the interface.
+If the embedding model cannot be loaded, FLEKHS falls back to plain string similarity and says so in the interface.
 
----
 
-<p align="center"><sub>FLEKH · From darkness to knowledge</sub></p>
+<p align="center"><sub>FLEKHS · From darkness to knowledge</sub></p>

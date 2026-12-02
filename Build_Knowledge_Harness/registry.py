@@ -1,8 +1,8 @@
 """
 Storage of the Relationship Pseudo-Graph of an analysed database.
 
-Each analysed database <name> gets a companion database "KH_<name>" (knowledge harness; the app hides
-every database starting with "KH_") with two collections:
+Each analysed database <name> gets a companion database "KB_<name>" (its knowledge base; the app hides
+every database starting with "KB_", and with the former prefix "KH_") with two collections:
 
 Inference_State   ONE document: the working state behind the review UI.
     step1   {entities: [{name, count}], source}             base entities
@@ -39,7 +39,8 @@ from .mongo import client
 from .pipeline import active_entities
 from .relations import STRENGTH_WEIGHT, verify_edge
 
-KH_DB_PREFIX = "KH_"
+KB_DB_PREFIX = "KB_"
+HIDDEN_PREFIXES = (KB_DB_PREFIX, "KH_")      # KH_: knowledge bases written by earlier versions
 GRAPH_COLLECTION = "Adjacency_List"
 STATE_COLLECTION = "Inference_State"
 SUB_ENTITY_KIND = {"object": "nested key-value pairs", "array": "a list of key-value objects",
@@ -48,17 +49,17 @@ DROPPED_FIELDS = ("reason", "rule")   # no longer stored: a relationship keeps o
 VERSION = 2               # states written by the earlier 4-step design keep only step 1
 
 
-def agent_db_name(db_name):
-    """CMIPD -> KH_CMIPD, Ct-DNA-Database -> KH_Ct_DNA_Database."""
-    return f"{KH_DB_PREFIX}{re.sub(r'[^A-Za-z0-9_]', '_', db_name)}"
+def kb_db_name(db_name):
+    """CMIPD -> KB_CMIPD, Ct-DNA-Database -> KB_Ct_DNA_Database."""
+    return f"{KB_DB_PREFIX}{re.sub(r'[^A-Za-z0-9_]', '_', db_name)}"
 
 
 def _state(db_name):
-    return client[agent_db_name(db_name)][STATE_COLLECTION]
+    return client[kb_db_name(db_name)][STATE_COLLECTION]
 
 
 def _graph(db_name):
-    return client[agent_db_name(db_name)][GRAPH_COLLECTION]
+    return client[kb_db_name(db_name)][GRAPH_COLLECTION]
 
 
 def _now():

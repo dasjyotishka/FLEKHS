@@ -17,7 +17,7 @@ Steps 3 and 4 use the same rules (relations.py) on what the user validated in st
 from datetime import datetime, timezone
 
 from .profiler import profile_tree, public
-from .relations import find_relationships, rules
+from .relations import criteria as criteria_of, find_relationships, rules
 
 
 def _now():
@@ -69,12 +69,13 @@ def active_entities(structure):
     return kept
 
 
-def _profiles(db_name, structure):
-    """Fresh samples of the step 2 entities, limited to what the user kept."""
+def _profiles(db_name, structure, share, maximum):
+    """Fresh samples (min(share, maximum documents) per base entity) of the step 2 entities, limited
+    to what the user kept."""
     kept = active_entities(structure)
     profiles = []
     for base in [n for n, e in kept.items() if e["kind"] == "base"]:
-        for node in profile_tree(db_name, base):
+        for node in profile_tree(db_name, base, share, maximum):
             if node["name"] in kept:
                 props = {p["name"] for p in kept[node["name"]]["properties"]}
                 node["properties"] = {f: i for f, i in node["properties"].items() if f in props}
@@ -86,7 +87,8 @@ def infer_associations(db_name, structure, step, log=print, criteria=None):
     """Step 3 or 4: associative relationships between the pairs that step allows,
     under the user's association criteria (defaults where not given). The criteria used
     are stored with the draft, in its "rules"."""
-    profiles = _profiles(db_name, structure)
+    c = criteria_of(criteria)
+    profiles = _profiles(db_name, structure, c["sample_share"], c["sample_max"])
     edges = find_relationships(profiles, db_name, PAIR_RULE[step], log=log, crit=criteria)
     for e in edges:
         e["step"] = step
