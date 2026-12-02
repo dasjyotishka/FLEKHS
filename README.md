@@ -89,7 +89,6 @@ FLEKH/
 │   ├── pipeline.py           #   the four steps
 │   ├── explore.py            #   step 5: term matching, join tree, read-only pipeline
 │   ├── export.py             #   adjacency matrix (CSV), adjacency list (JSON), data dictionary (MD)
-│   ├── evaluate.py           #   precision / recall against ground truth
 │   ├── registry.py           #   KB_<db>: Inference_State + Adjacency_List
 │   └── mongo.py              #   MongoDB client
 ├── Frontend/                 # React single-page app (no build step) + vis-network graph
