@@ -5,7 +5,7 @@
 <h3 align="center"><i>From darkness to knowledge</i></h3>
 
 <p align="center">
-  <b>Flexible Knowledge Harvesting for Security-Critical Clinical Applications</b>
+  <b>Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications</b>
 </p>
 
 <p align="center">
