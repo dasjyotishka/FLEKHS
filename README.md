@@ -47,7 +47,7 @@ agent that reasons over a conceptual model instead of patient records.
 ## How it works
 
 <p align="center">
-  <img src="ICDE_2027/figures/architecture_vertical.png" alt="Architecture of FLEKHS: the knowledge base and the source database in MongoDB; the Python inference engine with entities, relationships, heuristics, the SLM and Explore; FastAPI, React and the human" width="520" />
+  <img src="Images/architecture_vertical.png" alt="Architecture of FLEKHS: the knowledge base and the source database in MongoDB; the Python inference engine with entities, relationships, heuristics, the SLM and Explore; FastAPI, React and the human" width="520" />
 </p>
 <p align="center"><sub><b>Architecture.</b> The inference engine reads samples of the source database and stores the
 validated knowledge base beside it; agents, ML experiments and data analysis query the knowledge base, not the records.</sub></p>
