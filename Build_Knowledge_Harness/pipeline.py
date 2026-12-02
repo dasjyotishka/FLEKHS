@@ -1,7 +1,7 @@
 """
 The four inference steps. Each step adds to the Relationship Pseudo-Graph:
 
-    step 1  base entities           one per collection, chosen by the user (no inference)
+    step 1  base entities one per collection, chosen by the user (no inference)
     step 2  sub-entities, properties and containment relationships
             found recursively inside every base entity (profiler.profile_tree);
             containment = an entity physically holds its sub-entity: always strong (1)

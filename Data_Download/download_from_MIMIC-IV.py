@@ -2,11 +2,8 @@
 Download the MIMIC-IV Clinical Database Demo on FHIR (v2.1.0, open access) from PhysioNet and import it
 into MongoDB, one collection per FHIR resource file, then check that every file arrived complete.
 
-    python Data_Download/download_from_MIMIC-IV.py
-
-13 resource types are imported: they reference each other through FHIR references ("Patient/<id>",
-"Encounter/<id>", ...). The two largest observation files (labevents ~7.8 MB and chartevents ~35 MB
-compressed, several hundred thousand documents) are left out; add them to FILES if needed.
+The two largest observation files (labevents ~7.8 MB and chartevents ~35 MB
+compressed, several hundred thousand documents) are left out. Add them if needed.
 """
 import gzip
 import json

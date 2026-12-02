@@ -2,35 +2,13 @@
 Storage of the Relationship Pseudo-Graph of an analysed database.
 
 Each analysed database <name> gets a companion database "KB_<name>" (its knowledge base; the app hides
-every database starting with "KB_", and with the former prefix "KH_") with two collections:
+every database starting with "KB_") with two collections:
 
 Inference_State   ONE document: the working state behind the review UI.
-    step1   {entities: [{name, count}], source}             base entities
-    step2   {entities: [entity, ...], source}               sub-entities and properties
-            entity = {name, base, parent, path, kind ("base" | "object" | "array" | "map"),
-                      depth, count, active, properties: [{name, types, examples, active, ...}]}
-    step3   {edges: [...], rules, source}                   associative, base <-> base
-    step4   {edges: [...], rules, source}                   associative, involving sub-entities
-            rules = the association criteria the draft was inferred with (set by the user in the UI),
-                    plus their defaults (relations.rules)
-    matrix  {entities: [...], values: [[...]]}              adjacency matrix of the validated graph
-    source is "agent" (a draft to review) or "human" (validated by the user).
 
 Adjacency_List    THE PSEUDO-GRAPH, rebuilt from the validated steps after every save.
-    One document per entity; it grows step by step:
-      step 1  {_id/entity: "MIMICPATIENT", entity_type: "base", collection: "MimicPatient", path: null}
-      step 2  + sub-entity documents {_id/entity: "MIMICPATIENT.IDENTIFIER", entity_type: "sub_entity",
-                parent, collection, path: "identifier", sub_entity_kind}
-              + "properties" of every entity
-              + containment relationships (parent -> sub-entity, strong, weight 1)
-      step 3  + associative relationships between base entities
-      step 4  + associative relationships involving sub-entities
-    Each relationship sits on its source entity:
-        {entity (target), relationship_type: "containment" | "associative", step, weight (1 | 0.5),
-         strength, type: "structural" | "heuristic" | "user_defined", direction: "outgoing",
-         source_field, target_field, target_key_ratio, name_similarity, overlap}
-    (associative relationships store only these three check scores: uniqueness, similarity, inclusion)
-    Entity names are in CAPITALS; "path" keeps the field names as stored in MongoDB.
+
+Entity names are in CAPITALS; "path" keeps the field names as stored in MongoDB.
 """
 import re
 from datetime import datetime, timezone

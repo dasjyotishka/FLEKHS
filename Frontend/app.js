@@ -13,8 +13,8 @@ const api = async (path, opts = {}) => {
   return res.json();
 };
 
-// The four discovery steps; each one adds to the Relationship Pseudo-Graph (the conceptual model).
-// Step 5 uses the validated knowledge base: explore the data through it, and export it.
+// The four discovery steps, with each one adds to the Relationship Pseudo-Graph (the conceptual model).
+// Step 5 uses the validated knowledge base.
 const STEPS = [
   { n: 1, label: "Base Entities" },
   { n: 2, label: "Sub-entities & Containment" },
@@ -45,7 +45,7 @@ const DEFAULT_CRITERIA = { min_key_ratio: 0.3, name_sim: 0.75, min_overlap: 0.8,
                            sample_share: 0.1, sample_max: 5000 };
 const CRITERIA_KEYS = Object.keys(DEFAULT_CRITERIA);
 const pickCriteria = (r) => Object.fromEntries(CRITERIA_KEYS.map((k) => [k, r?.[k] ?? DEFAULT_CRITERIA[k]]));
-// edited by you: added by you, or its strength changed from what the agent inferred
+// edited by user
 const isEdited = (e) => e.kind !== "containment" && (e.origin === "human" || e.human_override
   || (e.agent_strength && e.agent_strength !== e.strength));
 const SUB_KIND_TEXT = { object: "nested key-value pairs", array: "list of key-value objects", map: "map: its keys are data" };
