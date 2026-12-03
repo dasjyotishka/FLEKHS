@@ -217,9 +217,9 @@ so an agent, a notebook or `mongosh` can read them directly. Programs can also u
 | `NAME_SIM` | 0.75 | minimum **Similarity** of names (τ<sub>S</sub>) |
 | `MIN_OVERLAP` | 0.8 | minimum **Inclusion** of values (τ<sub>I</sub>) |
 | `MIN_DISTINCT` | 5 | different text values the referencing property needs in its sample for inclusion alone to count (δ) |
-| `SAMPLE_SHARE` | 10% | share of every collection that is sampled (*p*); one sample serves *f* and *g*, for uniqueness and inclusion |
-| `SAMPLE_MAX` | 5,000 | but at most this many documents (*m*) |
-| `MAX_KEYS` | 50 | above this many keys, an object is a *map* (its keys are data) |
+| `SAMPLE_SHARE` | 10% | share of every collection that is sampled (*p*) for determining uniqueness and inclusion |
+| `SAMPLE_MAX` | 5,000 | limit on the maximum documents that can be sampled (*m*) |
+| `MAX_KEYS` | 50 | limit on the number of keys above which an object is considered as a *map* (its keys are data) |
 
 If the embedding model cannot be loaded, FLEKHS falls back to plain string similarity and says so in the interface.
 

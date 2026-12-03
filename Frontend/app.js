@@ -1556,7 +1556,7 @@ function ExpandedGraph({ db, stage, nodes, edges, onMinimize, minimizeLabel, tit
 }
 
 const TAGLINE = html`From darkness to <span className="accent">knowledge</span>`;
-const FULL_TITLE = "Flexible Knowledge Harvesting for Security‑Critical Clinical Applications";
+const FULL_TITLE = "Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications";
 
 // Header brand: the logo and tagline; a click goes back to the database selection.
 function Brand({ onHome }) {

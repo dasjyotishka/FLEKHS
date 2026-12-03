@@ -7,9 +7,8 @@ Every field of the sampled documents is sorted by the shape of its value:
                    a list of plain values)              -> property
 A sub-entity is named after its path: MimicPatient.identifier.type.coding.
 
-When the objects of a field use more than MAX_KEYS different keys, the keys are data
-(gene names, dates, ...), not field names. Such a sub-entity is kept whole, of kind "map",
-and not split further.
+When the objects of a field use more than MAX_KEYS different keys, the keys are considered data
+(gene names, dates, ...), not field names.
 """
 import math
 

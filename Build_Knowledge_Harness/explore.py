@@ -4,24 +4,11 @@ Step 5, Explore: use the validated pseudo-graph to reach the data, without an LL
 The user (or any agent, through the API) names the attributes of interest in plain words,
 e.g. "sex, OS event, ctDNA concentration, TP53 VAF". FLEKHS then
 
-  1. MATCHES each term to an entity or a property of the pseudo-graph: every word of the
-     term must appear in the entity path + property name (lexical match); otherwise the
-     closest one by the same embedding model as steps 3 and 4 (semantic.py);
-  2. CONNECTS the matched entities through the validated relationships, like keyword search
-     over a schema graph (BANKS, DISCOVER): a root base entity is chosen so that the sum of
-     shortest-path costs to all matches is smallest. Containment is free to follow (the data
-     sits in the same document); a strong association costs 1 and a weak one 2;
-  3. COMPILES the join tree into one MongoDB aggregation pipeline: containment becomes a
-     dotted path, an association becomes a $lookup that compares the last part of the
-     values, normalised as in step 3 / 4 ("Patient/123" matches "123"). When a sample shows
-     that the stored values (or the normalised local ones) match as well, the $lookup compares
-     fields directly, which MongoDB runs as a hash join; each condition is checked as soon as
-     the entities it names are joined;
-  4. RUNS it read-only and returns a flat table (one column per matched property),
-     optionally filtered by simple conditions ("C3D1 > C2D1", "sex_female = 0"). A preview
-     reads up to FULL_SCAN_LIMIT documents within MAX_TIME_MS; a download (full=True) reads
-     every document without a time limit.
-
+  1. Matches each term to an entity or a property of the pseudo-graph
+  2. Connects the matched entities through the validated relationships
+  3. Compiles the join tree into one MongoDB aggregation pipeline
+  4. Runs it read-only and returns a flat table (one column per matched property)
+  
 Nothing is written to any database.
 """
 import heapq
