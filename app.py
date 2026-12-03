@@ -1,6 +1,5 @@
 """
-FLEKHS (Flexible Knowledge Harvesting for Security-Critical Clinical Applications), from darkness to
-knowledge. FastAPI backend: it harvests the knowledge base (Relationship Pseudo-Graph) of a MongoDB
+FastAPI backend: it harvests the knowledge base (Relationship Pseudo-Graph) of a MongoDB
 database in four reviewed steps, and explores the data through it in a fifth.
 
 Run from the project root:   python app.py      ->  http://127.0.0.1:8000
@@ -29,8 +28,6 @@ from Build_Knowledge_Harness.pipeline import infer_associations, infer_structure
 from Build_Knowledge_Harness.relations import rules
 
 HIDDEN_DBS = {"admin", "config", "local"}   # MongoDB's own databases
-# databases not to show
-HIDDEN_DBS |= {"REMISSION"}
 STATIC = ROOT / "Frontend"       # index.html + app.js, served under /static
 IMAGES = ROOT / "Images"
 
