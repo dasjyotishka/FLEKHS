@@ -233,9 +233,9 @@ If you use FLEKHS, or any part of this repository, in your work, please cite the
 > Human-in-the-Loop for Clinical Applications*. 2026. [⟨hal-05895166⟩](https://hal.science/hal-05895166)
 
 ```bibtex
-@misc{das2026flekhs,
+@article{das2026flekhs,
 author = {Das, Jyotishka and Bugiotti, Francesca and Cournède, Paul-Henry},
-note = {HAL preprint},
+journal = {HAL preprint},
 title = {{FLEKHS: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications}},
 url = {https://hal.science/hal-05895166},
 year = {2026}
