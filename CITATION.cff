@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use FLEKHS, please cite the article below."
+title: "FLEKHS"
+type: software
+license: Apache-2.0
+repository-code: "https://github.com/dasjyotishka/FLEKHS"
+authors:
+  - family-names: Das
+    given-names: Jyotishka
+  - family-names: Bugiotti
+    given-names: Francesca
+  - family-names: Cournède
+    given-names: Paul-Henry
+preferred-citation:
+  type: article
+  title: "FLEKHS: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications"
+  authors:
+    - family-names: Das
+      given-names: Jyotishka
+    - family-names: Bugiotti
+      given-names: Francesca
+    - family-names: Cournède
+      given-names: Paul-Henry
+  year: 2026
+  identifiers:
+    - type: other
+      value: "hal-05895166"
+      description: "HAL Id"
+  url: "https://hal.science/hal-05895166"

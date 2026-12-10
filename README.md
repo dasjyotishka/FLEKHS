@@ -78,7 +78,7 @@ For a database `<db>`, FLEKHS creates a companion database **`KB_<db>`** with tw
 ## Repository layout
 
 ```
-FLEKH/
+FLEKHS/
 ├── app.py                    # FastAPI server (API + serves the web app)
 ├── requirements.txt
 ├── .env                      # MONGO_URI (you create it, not committed)
@@ -110,8 +110,8 @@ FLEKH/
 ### Install
 
 ```bash
-git clone https://github.com/dasjyotishka/FLEKH.git
-cd FLEKH
+git clone https://github.com/dasjyotishka/FLEKHS.git
+cd FLEKHS
 
 python -m venv .venv
 # Windows
@@ -227,20 +227,32 @@ If the embedding model cannot be loaded, FLEKHS falls back to plain string simil
 
 ## Citation
 
-If you use FLEKHS, or any part of this repository, in your work, you must cite the following article:
+If you use FLEKHS, or any part of this repository, in your work, please cite the following article:
 
 > Jyotishka Das, Francesca Bugiotti, Paul-Henry Cournède. *FLEKHS: Flexible Knowledge Harvesting with
 > Human-in-the-Loop for Clinical Applications*. 2026. [⟨hal-05895166⟩](https://hal.science/hal-05895166)
 
 ```bibtex
-@unpublished{das2026flekhs,
-  author = {Das, Jyotishka and Bugiotti, Francesca and Courn{\`e}de, Paul-Henry},
-  title  = {{FLEKHS}: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications},
-  year   = {2026},
-  note   = {HAL Id: hal-05895166},
-  url    = {https://hal.science/hal-05895166}
+@misc{das2026flekhs,
+  author        = {Das, Jyotishka and Bugiotti, Francesca and Courn{\`e}de, Paul-Henry},
+  title         = {{FLEKHS}: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications},
+  year          = {2026},
+  eprint        = {hal-05895166},
+  archivePrefix = {HAL},
+  howpublished  = {HAL preprint},
+  url           = {https://hal.science/hal-05895166}
 }
 ```
+
+GitHub's **Cite this repository** button (from [CITATION.cff](CITATION.cff)) gives the same reference.
+
+---
+
+## License
+
+FLEKHS is released under the [Apache License 2.0](LICENSE). Copyright © 2026 Jyotishka Das,
+Francesca Bugiotti and Paul-Henry Cournède. Any redistribution of FLEKHS or of work derived from it
+must include the [NOTICE](NOTICE) file, which carries the attribution and the citation above.
 
 
 <p align="center"><sub>FLEKHS · From darkness to knowledge</sub></p>
