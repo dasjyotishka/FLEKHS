@@ -244,8 +244,6 @@ If you use FLEKHS, or any part of this repository, in your work, please cite the
 }
 ```
 
-GitHub's **Cite this repository** button (from [CITATION.cff](CITATION.cff)) gives the same reference.
-
 ---
 
 ## License
