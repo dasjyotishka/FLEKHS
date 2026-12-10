@@ -248,9 +248,8 @@ If you use FLEKHS, or any part of this repository, in your work, please cite the
 
 ## License
 
-FLEKHS is released under the [Apache License 2.0](LICENSE). Copyright © 2026 Jyotishka Das,
-Francesca Bugiotti and Paul-Henry Cournède. Any redistribution of FLEKHS or of work derived from it
-must include the [NOTICE](NOTICE) file, which carries the attribution and the citation above.
+FLEKHS is released under the [MIT License](LICENSE). Copyright © 2026 Jyotishka Das, Francesca Bugiotti
+and Paul-Henry Cournède.
 
 
 <p align="center"><sub>FLEKHS · From darkness to knowledge</sub></p>

@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use FLEKHS, please cite the article below."
 title: "FLEKHS"
 type: software
-license: Apache-2.0
+license: MIT
 repository-code: "https://github.com/dasjyotishka/FLEKHS"
 authors:
   - family-names: Das
