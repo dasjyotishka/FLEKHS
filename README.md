@@ -234,13 +234,11 @@ If you use FLEKHS, or any part of this repository, in your work, please cite the
 
 ```bibtex
 @misc{das2026flekhs,
-  author        = {Das, Jyotishka and Bugiotti, Francesca and Courn{\`e}de, Paul-Henry},
-  title         = {{FLEKHS}: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications},
-  year          = {2026},
-  eprint        = {hal-05895166},
-  archivePrefix = {HAL},
-  howpublished  = {HAL preprint},
-  url           = {https://hal.science/hal-05895166}
+author = {Das, Jyotishka and Bugiotti, Francesca and Cournède, Paul-Henry},
+note = {HAL preprint},
+title = {{FLEKHS: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications}},
+url = {https://hal.science/hal-05895166},
+year = {2026}
 }
 ```
 

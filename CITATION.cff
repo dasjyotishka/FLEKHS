@@ -12,7 +12,7 @@ authors:
   - family-names: Cournède
     given-names: Paul-Henry
 preferred-citation:
-  type: article
+  type: generic
   title: "FLEKHS: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications"
   authors:
     - family-names: Das
@@ -22,6 +22,7 @@ preferred-citation:
     - family-names: Cournède
       given-names: Paul-Henry
   year: 2026
+  notes: "HAL preprint"
   identifiers:
     - type: other
       value: "hal-05895166"
