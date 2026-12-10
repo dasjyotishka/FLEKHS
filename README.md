@@ -223,5 +223,24 @@ so an agent, a notebook or `mongosh` can read them directly. Programs can also u
 
 If the embedding model cannot be loaded, FLEKHS falls back to plain string similarity and says so in the interface.
 
+---
+
+## Citation
+
+If you use FLEKHS, or any part of this repository, in your work, you must cite the following article:
+
+> Jyotishka Das, Francesca Bugiotti, Paul-Henry Cournède. *FLEKHS: Flexible Knowledge Harvesting with
+> Human-in-the-Loop for Clinical Applications*. 2026. [⟨hal-05895166⟩](https://hal.science/hal-05895166)
+
+```bibtex
+@unpublished{das2026flekhs,
+  author = {Das, Jyotishka and Bugiotti, Francesca and Courn{\`e}de, Paul-Henry},
+  title  = {{FLEKHS}: Flexible Knowledge Harvesting with Human-in-the-Loop for Clinical Applications},
+  year   = {2026},
+  note   = {HAL Id: hal-05895166},
+  url    = {https://hal.science/hal-05895166}
+}
+```
+
 
 <p align="center"><sub>FLEKHS · From darkness to knowledge</sub></p>
